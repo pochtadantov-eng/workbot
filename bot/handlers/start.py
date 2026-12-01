@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, Message
 from bot import texts as default_texts
 from bot.config import Settings
 from bot.db import ApplicationStore
-from bot.keyboards import apply_keyboard
+from bot.keyboards import admin_reply_keyboard, apply_keyboard
 from bot.states import ApplicationForm
 
 router = Router(name="start")
@@ -26,8 +26,16 @@ async def cmd_start(
         welcome = await store.get_text("welcome")
         button = await store.get_text("apply_button")
         await message.answer(
-            welcome + "\n\n🛠 Для админки: /admin",
+            welcome,
             reply_markup=apply_keyboard(button),
+        )
+        pending = await store.list_applications(status="pending")
+        await message.answer(
+            "🛠 Ты в режиме админа.\n"
+            f"Заявок в ожидании: {len(pending)}\n"
+            "\n"
+            "Внизу экрана твои кнопки панели.",
+            reply_markup=admin_reply_keyboard(),
         )
         return
 

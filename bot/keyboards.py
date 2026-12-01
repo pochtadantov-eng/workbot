@@ -1,7 +1,20 @@
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 
 from bot import texts as default_texts
 from bot.db import Application
+
+# Persistent reply-keyboard labels for admins (shown under the chat input).
+BTN_ADMIN_PANEL = "🛠 Админ панель"
+BTN_PENDING = "📥 Заявки"
+BTN_ALL = "📋 Все заявки"
+BTN_TEXTS = "📝 Тексты"
+BTN_PREVIEW = "👁 Превью /start"
 
 
 def apply_keyboard(button_text: str | None = None) -> InlineKeyboardMarkup:
@@ -10,6 +23,19 @@ def apply_keyboard(button_text: str | None = None) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text=label, callback_data="apply")]
         ]
+    )
+
+
+def admin_reply_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text=BTN_ADMIN_PANEL)],
+            [KeyboardButton(text=BTN_PENDING), KeyboardButton(text=BTN_ALL)],
+            [KeyboardButton(text=BTN_TEXTS), KeyboardButton(text=BTN_PREVIEW)],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Админ-панель GREEN PROJECT",
     )
 
 

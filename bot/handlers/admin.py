@@ -9,15 +9,30 @@ from bot import texts as default_texts
 from bot.config import Settings
 from bot.db import Application, ApplicationStore
 from bot.keyboards import (
+    BTN_ADMIN_PANEL,
+    BTN_ALL,
+    BTN_PENDING,
+    BTN_PREVIEW,
+    BTN_TEXTS,
     admin_menu_keyboard,
+    admin_reply_keyboard,
     application_action_keyboard,
     applications_list_keyboard,
+    apply_keyboard,
     cancel_edit_keyboard,
     texts_menu_keyboard,
 )
 from bot.states import AdminEdit
 
 router = Router(name="admin")
+
+ADMIN_REPLY_BUTTONS = {
+    BTN_ADMIN_PANEL,
+    BTN_PENDING,
+    BTN_ALL,
+    BTN_TEXTS,
+    BTN_PREVIEW,
+}
 
 
 def _format_app(app: Application) -> str:
@@ -45,24 +60,44 @@ async def _ensure_admin(event_user, settings: Settings) -> bool:
     return settings.is_admin(event_user.id, event_user.username)
 
 
-async def _show_admin_home(
-    target: Message,
-    store: ApplicationStore,
-    *,
-    edit: bool = False,
-) -> None:
+async def _show_admin_home(target: Message, store: ApplicationStore) -> None:
     pending = await store.list_applications(status="pending")
     text = (
-        "🛠 Админка GREEN PROJECT\n"
+        "🛠 Админ-панель GREEN PROJECT\n"
         "\n"
         f"Ожидают решения: {len(pending)}\n"
+        "\n"
+        "Кнопки внизу экрана — только у тебя.\n"
         "Выберите раздел:"
     )
-    markup = admin_menu_keyboard(len(pending))
-    if edit:
-        await target.edit_text(text, reply_markup=markup)
-    else:
-        await target.answer(text, reply_markup=markup)
+    await target.answer(
+        text,
+        reply_markup=admin_menu_keyboard(len(pending)),
+    )
+    # Keep persistent admin reply keyboard visible under the input.
+    await target.answer(
+        "👇 Панель всегда здесь:",
+        reply_markup=admin_reply_keyboard(),
+    )
+
+
+async def _show_apps_list(message: Message, store: ApplicationStore, *, only_pending: bool) -> None:
+    apps = await store.list_applications(status="pending" if only_pending else None)
+    if not apps:
+        title = "Нет заявок в ожидании." if only_pending else "Заявок пока нет."
+        await message.answer(title, reply_markup=admin_menu_keyboard(0))
+        return
+
+    title = "📥 Заявки в ожидании:" if only_pending else "📋 Все заявки:"
+    await message.answer(title, reply_markup=applications_list_keyboard(apps))
+
+
+async def _show_texts_menu(message: Message) -> None:
+    await message.answer(
+        "📝 Выберите текст этапа.\n"
+        "Можно менять формулировки и добавлять эмодзи 🙂🔥✨",
+        reply_markup=texts_menu_keyboard(),
+    )
 
 
 @router.message(Command("admin"))
@@ -79,6 +114,75 @@ async def cmd_admin(
     await _show_admin_home(message, store)
 
 
+@router.message(F.text == BTN_ADMIN_PANEL)
+async def reply_admin_panel(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    await _show_admin_home(message, store)
+
+
+@router.message(F.text == BTN_PENDING)
+async def reply_pending(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    await _show_apps_list(message, store, only_pending=True)
+
+
+@router.message(F.text == BTN_ALL)
+async def reply_all(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    await _show_apps_list(message, store, only_pending=False)
+
+
+@router.message(F.text == BTN_TEXTS)
+async def reply_texts(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    await _show_texts_menu(message)
+
+
+@router.message(F.text == BTN_PREVIEW)
+async def reply_preview(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    welcome = await store.get_text("welcome")
+    button = await store.get_text("apply_button")
+    await message.answer(
+        "👁 Так видят пользователи на /start:\n\n" + welcome,
+        reply_markup=apply_keyboard(button),
+    )
+
+
 @router.callback_query(F.data == "admin:home")
 async def admin_home(
     callback: CallbackQuery,
@@ -92,7 +196,14 @@ async def admin_home(
     await state.clear()
     await callback.answer()
     if callback.message:
-        await _show_admin_home(callback.message, store, edit=True)
+        pending = await store.list_applications(status="pending")
+        await callback.message.edit_text(
+            "🛠 Админ-панель GREEN PROJECT\n"
+            "\n"
+            f"Ожидают решения: {len(pending)}\n"
+            "Выберите раздел:",
+            reply_markup=admin_menu_keyboard(len(pending)),
+        )
 
 
 @router.callback_query(F.data.in_({"admin:apps:pending", "admin:apps:all"}))
@@ -289,25 +400,49 @@ async def admin_edit_save(
         await message.answer("Недостаточно прав.")
         return
 
+    # If admin pressed a panel button while editing, cancel edit and open that section.
+    text = (message.text or "").strip()
+    if text in ADMIN_REPLY_BUTTONS:
+        await state.clear()
+        if text == BTN_ADMIN_PANEL:
+            await _show_admin_home(message, store)
+        elif text == BTN_PENDING:
+            await _show_apps_list(message, store, only_pending=True)
+        elif text == BTN_ALL:
+            await _show_apps_list(message, store, only_pending=False)
+        elif text == BTN_TEXTS:
+            await _show_texts_menu(message)
+        elif text == BTN_PREVIEW:
+            welcome = await store.get_text("welcome")
+            button = await store.get_text("apply_button")
+            await message.answer(
+                "👁 Так видят пользователи на /start:\n\n" + welcome,
+                reply_markup=apply_keyboard(button),
+            )
+        return
+
     data = await state.get_data()
     key = str(data.get("edit_key", ""))
     if key not in default_texts.TEXT_KEYS:
         await state.clear()
-        await message.answer("Сессия редактирования сброшена. Откройте /admin")
+        await message.answer(
+            "Сессия редактирования сброшена.",
+            reply_markup=admin_reply_keyboard(),
+        )
         return
 
-    new_text = (message.text or "").strip()
-    if not new_text:
+    if not text:
         await message.answer("Текст пустой. Пришлите новый вариант.")
         return
 
-    await store.set_text(key, new_text)
+    await store.set_text(key, text)
     await state.clear()
     title, _default = default_texts.TEXT_KEYS[key]
     await message.answer(
-        f"✅ Сохранено: {title}\n\n{new_text}",
+        f"✅ Сохранено: {title}\n\n{text}",
         reply_markup=texts_menu_keyboard(),
     )
+    await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
 
 
 @router.message(AdminEdit.waiting_text)
