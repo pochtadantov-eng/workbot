@@ -2,10 +2,11 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
+from bot import texts as default_texts
 from bot.config import Settings
 from bot.db import ApplicationStore
+from bot.keyboards import application_action_keyboard
 from bot.states import ApplicationForm
-from bot import texts
 
 router = Router(name="application")
 
@@ -20,20 +21,20 @@ def _full_name(message: Message) -> str:
 
 
 @router.message(ApplicationForm.waiting_source, F.text)
-async def on_source(message: Message, state: FSMContext) -> None:
+async def on_source(message: Message, state: FSMContext, store: ApplicationStore) -> None:
     source = (message.text or "").strip()
     if not source:
-        await message.answer(texts.NEED_TEXT)
+        await message.answer(default_texts.NEED_TEXT)
         return
 
     await state.update_data(source=source)
     await state.set_state(ApplicationForm.waiting_answers)
-    await message.answer(texts.APPLICATION_FORM)
+    await message.answer(await store.get_text("application_form"))
 
 
 @router.message(ApplicationForm.waiting_source)
 async def on_source_invalid(message: Message) -> None:
-    await message.answer(texts.NEED_TEXT)
+    await message.answer(default_texts.NEED_TEXT)
 
 
 @router.message(ApplicationForm.waiting_answers, F.text)
@@ -45,18 +46,24 @@ async def on_answers(
 ) -> None:
     answers = (message.text or "").strip()
     if not answers:
-        await message.answer(texts.NEED_TEXT)
+        await message.answer(default_texts.NEED_TEXT)
         return
 
     user = message.from_user
     if user is None:
-        await message.answer(texts.NEED_TEXT)
+        await message.answer(default_texts.NEED_TEXT)
         return
 
-    if await store.has_application(user.id):
+    if await store.has_application(user.id) and not settings.is_admin(
+        user.id, user.username
+    ):
         await state.clear()
-        await message.answer(texts.ALREADY_SUBMITTED)
+        await message.answer(await store.get_text("already_submitted"))
         return
+
+    # Allow admin re-submit for testing: replace old row.
+    if await store.has_application(user.id):
+        await store.delete_application(user.id)
 
     data = await state.get_data()
     source = str(data.get("source", "")).strip() or "не указано"
@@ -69,9 +76,9 @@ async def on_answers(
         answers=answers,
     )
     await state.clear()
-    await message.answer(texts.APPLICATION_SUCCESS)
+    await message.answer(await store.get_text("application_success"))
 
-    if settings.admin_chat_id and message.bot:
+    if message.bot:
         username = f"@{application.username}" if application.username else "—"
         admin_text = (
             "🆕 Новая заявка GREEN PROJECT\n"
@@ -81,9 +88,17 @@ async def on_answers(
             f"Откуда узнали: {application.source}\n"
             f"Ответы:\n{application.answers}"
         )
-        await message.bot.send_message(settings.admin_chat_id, admin_text)
+        for admin_id in settings.admin_ids:
+            try:
+                await message.bot.send_message(
+                    admin_id,
+                    admin_text,
+                    reply_markup=application_action_keyboard(application.user_id),
+                )
+            except Exception:
+                continue
 
 
 @router.message(ApplicationForm.waiting_answers)
 async def on_answers_invalid(message: Message) -> None:
-    await message.answer(texts.NEED_TEXT)
+    await message.answer(default_texts.NEED_TEXT)

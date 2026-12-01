@@ -21,6 +21,7 @@ async def test_save_and_detect_application(tmp_path: Path) -> None:
     )
 
     assert saved.user_id == 42
+    assert saved.status == "pending"
     assert await store.has_application(42) is True
 
     loaded = await store.get_application(42)
@@ -50,3 +51,30 @@ async def test_duplicate_insert_raises(tmp_path: Path) -> None:
             source="реклама",
             answers="повтор",
         )
+
+
+@pytest.mark.asyncio
+async def test_accept_and_edit_texts(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+
+    await store.save_application(
+        user_id=10,
+        username="u",
+        full_name="Name",
+        source="tg",
+        answers="ok",
+    )
+    updated = await store.set_status(10, "accepted")
+    assert updated is not None
+    assert updated.status == "accepted"
+
+    welcome = await store.get_text("welcome")
+    assert "GREEN PROJECT" in welcome
+    await store.set_text("welcome", "🔥 Новый текст")
+    assert await store.get_text("welcome") == "🔥 Новый текст"
+
+    pending = await store.list_applications(status="pending")
+    assert pending == []
+    accepted = await store.list_applications(status="accepted")
+    assert len(accepted) == 1

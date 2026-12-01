@@ -6,6 +6,8 @@ from pathlib import Path
 
 import aiosqlite
 
+from bot import texts as default_texts
+
 
 @dataclass(frozen=True, slots=True)
 class Application:
@@ -14,6 +16,7 @@ class Application:
     full_name: str
     source: str
     answers: str
+    status: str
     created_at: str
 
 
@@ -32,9 +35,53 @@ class ApplicationStore:
                     full_name TEXT NOT NULL,
                     source TEXT NOT NULL,
                     answers TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL
                 )
                 """
+            )
+            cursor = await db.execute("PRAGMA table_info(applications)")
+            cols = {row[1] for row in await cursor.fetchall()}
+            if "status" not in cols:
+                await db.execute(
+                    "ALTER TABLE applications ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'"
+                )
+
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bot_texts (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
+            for key, (_title, value) in default_texts.TEXT_KEYS.items():
+                await db.execute(
+                    "INSERT OR IGNORE INTO bot_texts (key, value) VALUES (?, ?)",
+                    (key, value),
+                )
+            await db.commit()
+
+    async def get_text(self, key: str) -> str:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT value FROM bot_texts WHERE key = ?",
+                (key,),
+            )
+            row = await cursor.fetchone()
+            if row and row[0]:
+                return str(row[0])
+        _title, fallback = default_texts.TEXT_KEYS.get(key, (key, key))
+        return fallback
+
+    async def set_text(self, key: str, value: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """
+                INSERT INTO bot_texts (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
             )
             await db.commit()
 
@@ -63,14 +110,15 @@ class ApplicationStore:
             full_name=full_name,
             source=source,
             answers=answers,
+            status="pending",
             created_at=created_at,
         )
         async with aiosqlite.connect(self.path) as db:
             await db.execute(
                 """
                 INSERT INTO applications (
-                    user_id, username, full_name, source, answers, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    user_id, username, full_name, source, answers, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     application.user_id,
@@ -78,6 +126,7 @@ class ApplicationStore:
                     application.full_name,
                     application.source,
                     application.answers,
+                    application.status,
                     application.created_at,
                 ),
             )
@@ -89,7 +138,7 @@ class ApplicationStore:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 """
-                SELECT user_id, username, full_name, source, answers, created_at
+                SELECT user_id, username, full_name, source, answers, status, created_at
                 FROM applications
                 WHERE user_id = ?
                 """,
@@ -99,3 +148,34 @@ class ApplicationStore:
             if row is None:
                 return None
             return Application(**dict(row))
+
+    async def list_applications(self, status: str | None = None) -> list[Application]:
+        query = """
+            SELECT user_id, username, full_name, source, answers, status, created_at
+            FROM applications
+        """
+        params: tuple[object, ...] = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (status,)
+        query += " ORDER BY created_at DESC"
+
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(query, params)
+            rows = await cursor.fetchall()
+            return [Application(**dict(row)) for row in rows]
+
+    async def set_status(self, user_id: int, status: str) -> Application | None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "UPDATE applications SET status = ? WHERE user_id = ?",
+                (status, user_id),
+            )
+            await db.commit()
+        return await self.get_application(user_id)
+
+    async def delete_application(self, user_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("DELETE FROM applications WHERE user_id = ?", (user_id,))
+            await db.commit()

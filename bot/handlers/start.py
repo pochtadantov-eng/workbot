@@ -3,41 +3,68 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from bot import texts as default_texts
+from bot.config import Settings
 from bot.db import ApplicationStore
 from bot.keyboards import apply_keyboard
 from bot.states import ApplicationForm
-from bot import texts
 
 router = Router(name="start")
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext, store: ApplicationStore) -> None:
+async def cmd_start(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
     await state.clear()
+    user = message.from_user
 
-    if message.from_user and await store.has_application(message.from_user.id):
-        await message.answer(texts.ALREADY_SUBMITTED)
+    if user and settings.is_admin(user.id, user.username):
+        welcome = await store.get_text("welcome")
+        button = await store.get_text("apply_button")
+        await message.answer(
+            welcome + "\n\n🛠 Для админки: /admin",
+            reply_markup=apply_keyboard(button),
+        )
         return
 
-    await message.answer(texts.WELCOME, reply_markup=apply_keyboard())
+    if user and await store.has_application(user.id):
+        await message.answer(await store.get_text("already_submitted"))
+        return
+
+    welcome = await store.get_text("welcome")
+    button = await store.get_text("apply_button")
+    await message.answer(welcome, reply_markup=apply_keyboard(button))
 
 
 @router.message(Command("cancel"))
-async def cmd_cancel(message: Message, state: FSMContext) -> None:
+async def cmd_cancel(message: Message, state: FSMContext, store: ApplicationStore) -> None:
     await state.clear()
-    await message.answer(texts.CANCELLED)
+    await message.answer(default_texts.CANCELLED)
 
 
 @router.callback_query(F.data == "apply")
-async def on_apply(callback: CallbackQuery, state: FSMContext, store: ApplicationStore) -> None:
+async def on_apply(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
     user = callback.from_user
-    if user and await store.has_application(user.id):
+    if (
+        user
+        and not settings.is_admin(user.id, user.username)
+        and await store.has_application(user.id)
+    ):
         await callback.answer()
         if callback.message:
-            await callback.message.answer(texts.ALREADY_SUBMITTED)
+            await callback.message.answer(await store.get_text("already_submitted"))
         return
 
     await state.set_state(ApplicationForm.waiting_source)
     await callback.answer()
     if callback.message:
-        await callback.message.answer(texts.SOURCE_QUESTION)
+        await callback.message.answer(await store.get_text("source_question"))

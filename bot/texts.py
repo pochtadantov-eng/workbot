@@ -1,3 +1,5 @@
+"""Default copy for each bot stage. Admins can override these in the database."""
+
 WELCOME = (
     "📈 ОТКРЫТ НАБОР В КОМАНДУ «GREEN PROJECT»\n"
     "\n"
@@ -44,6 +46,29 @@ ALREADY_SUBMITTED = (
     "и примет решение. (Это занимает обычно не более часа.)"
 )
 
+ACCEPTED = (
+    "✅ Ваша заявка одобрена!\n"
+    "\n"
+    "Администрация скоро свяжется с вами."
+)
+
+REJECTED = (
+    "❌ К сожалению, ваша заявка отклонена.\n"
+    "\n"
+    "Вы можете попробовать позже."
+)
+
 CANCELLED = "Заявка отменена. Нажмите /start, чтобы начать снова."
 
 NEED_TEXT = "Пожалуйста, ответьте текстом."
+
+TEXT_KEYS: dict[str, tuple[str, str]] = {
+    "welcome": ("Приветствие /start", WELCOME),
+    "apply_button": ("Текст кнопки «подать заявку»", APPLY_BUTTON),
+    "source_question": ("Вопрос «Откуда узнали»", SOURCE_QUESTION),
+    "application_form": ("Форма заявки", APPLICATION_FORM),
+    "application_success": ("После отправки заявки", APPLICATION_SUCCESS),
+    "already_submitted": ("Повторный /start", ALREADY_SUBMITTED),
+    "accepted": ("Сообщение при принятии", ACCEPTED),
+    "rejected": ("Сообщение при отклонении", REJECTED),
+}
