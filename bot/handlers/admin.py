@@ -5,8 +5,17 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from html import escape
+
 from bot import texts as default_texts
 from bot.config import Settings
+from bot.content_format import (
+    answer_html,
+    edit_html,
+    html_to_plain,
+    message_to_html,
+    send_html,
+)
 from bot.db import Application, ApplicationStore
 from bot.keyboards import (
     BTN_ADMIN_PANEL,
@@ -176,11 +185,9 @@ async def reply_preview(
         return
     await state.clear()
     welcome = await store.get_text("welcome")
-    button = await store.get_text("apply_button")
-    await message.answer(
-        "👁 Так видят пользователи на /start:\n\n" + welcome,
-        reply_markup=apply_keyboard(button),
-    )
+    button = html_to_plain(await store.get_text("apply_button"))
+    await message.answer("👁 Так видят пользователи на /start:")
+    await answer_html(message, welcome, reply_markup=apply_keyboard(button))
 
 
 @router.callback_query(F.data == "admin:home")
@@ -278,7 +285,7 @@ async def admin_accept(
     if app and callback.bot:
         notice = await store.get_text("accepted")
         try:
-            await callback.bot.send_message(user_id, notice)
+            await send_html(callback.bot, user_id, notice)
         except Exception:
             pass
     if callback.message and app:
@@ -304,7 +311,7 @@ async def admin_reject(
     if app and callback.bot:
         notice = await store.get_text("rejected")
         try:
-            await callback.bot.send_message(user_id, notice)
+            await send_html(callback.bot, user_id, notice)
         except Exception:
             pass
     if callback.message and app:
@@ -378,15 +385,12 @@ async def admin_edit_start(
     if callback.message:
         await callback.message.edit_text(
             f"✏️ Редактирование: {title}\n"
-            f"Ключ: {key}\n"
-            "\n"
-            "Текущий текст:\n"
-            f"{current}\n"
-            "\n"
-            "Отправьте новый текст одним сообщением.\n"
-            "Эмодзи поддерживаются.",
+            f"Ключ: {key}\n\n"
+            "Текущий текст ниже. Пришлите новый одним сообщением.\n"
+            "Можно обычные и кастомные эмодзи Telegram.",
             reply_markup=cancel_edit_keyboard(),
         )
+        await answer_html(callback.message, current)
 
 
 @router.message(AdminEdit.waiting_text, F.text)
@@ -401,24 +405,22 @@ async def admin_edit_save(
         return
 
     # If admin pressed a panel button while editing, cancel edit and open that section.
-    text = (message.text or "").strip()
-    if text in ADMIN_REPLY_BUTTONS:
+    plain = (message.text or "").strip()
+    if plain in ADMIN_REPLY_BUTTONS:
         await state.clear()
-        if text == BTN_ADMIN_PANEL:
+        if plain == BTN_ADMIN_PANEL:
             await _show_admin_home(message, store)
-        elif text == BTN_PENDING:
+        elif plain == BTN_PENDING:
             await _show_apps_list(message, store, only_pending=True)
-        elif text == BTN_ALL:
+        elif plain == BTN_ALL:
             await _show_apps_list(message, store, only_pending=False)
-        elif text == BTN_TEXTS:
+        elif plain == BTN_TEXTS:
             await _show_texts_menu(message)
-        elif text == BTN_PREVIEW:
+        elif plain == BTN_PREVIEW:
             welcome = await store.get_text("welcome")
-            button = await store.get_text("apply_button")
-            await message.answer(
-                "👁 Так видят пользователи на /start:\n\n" + welcome,
-                reply_markup=apply_keyboard(button),
-            )
+            button = html_to_plain(await store.get_text("apply_button"))
+            await message.answer("👁 Так видят пользователи на /start:")
+            await answer_html(message, welcome, reply_markup=apply_keyboard(button))
         return
 
     data = await state.get_data()
@@ -431,17 +433,19 @@ async def admin_edit_save(
         )
         return
 
-    if not text:
+    html_value = message_to_html(message)
+    if not html_value:
         await message.answer("Текст пустой. Пришлите новый вариант.")
         return
 
-    await store.set_text(key, text)
+    await store.set_text(key, html_value)
     await state.clear()
     title, _default = default_texts.TEXT_KEYS[key]
     await message.answer(
-        f"✅ Сохранено: {title}\n\n{text}",
+        f"✅ Сохранено: {escape(title)}",
         reply_markup=texts_menu_keyboard(),
     )
+    await answer_html(message, html_value)
     await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
 
 

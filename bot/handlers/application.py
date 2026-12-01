@@ -4,6 +4,7 @@ from aiogram.types import Message
 
 from bot import texts as default_texts
 from bot.config import Settings
+from bot.content_format import answer_html
 from bot.db import ApplicationStore
 from bot.keyboards import application_action_keyboard
 from bot.states import ApplicationForm
@@ -29,7 +30,7 @@ async def on_source(message: Message, state: FSMContext, store: ApplicationStore
 
     await state.update_data(source=source)
     await state.set_state(ApplicationForm.waiting_answers)
-    await message.answer(await store.get_text("application_form"))
+    await answer_html(message, await store.get_text("application_form"))
 
 
 @router.message(ApplicationForm.waiting_source)
@@ -58,7 +59,7 @@ async def on_answers(
         user.id, user.username
     ):
         await state.clear()
-        await message.answer(await store.get_text("already_submitted"))
+        await answer_html(message, await store.get_text("already_submitted"))
         return
 
     # Allow admin re-submit for testing: replace old row.
@@ -76,7 +77,7 @@ async def on_answers(
         answers=answers,
     )
     await state.clear()
-    await message.answer(await store.get_text("application_success"))
+    await answer_html(message, await store.get_text("application_success"))
 
     if message.bot:
         username = f"@{application.username}" if application.username else "—"
