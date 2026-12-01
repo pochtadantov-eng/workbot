@@ -474,11 +474,115 @@ async def admin_message_view(
     await callback.answer()
     if not callback.message or content is None:
         return
+    stage_messages = await store.list_stage_messages(content.key)
+    is_last = (
+        not stage_messages
+        or stage_messages[-1].message_id == content.message_id
+    )
     await callback.message.answer(
-        f"Сообщение #{content.position + 1} этапа «{content.key}»:",
-        reply_markup=stage_message_actions_keyboard(content.key, message_id),
+        f"Сообщение #{content.position + 1} этапа «{content.key}»\n"
+        f"Пауза после него: {content.delay_after_sec}с",
+        reply_markup=stage_message_actions_keyboard(
+            content.key,
+            message_id,
+            delay_after_sec=content.delay_after_sec,
+            show_delay=not is_last,
+        ),
     )
     await answer_stage(callback.message, content)
+
+
+@router.callback_query(F.data.startswith("admin:delay:"))
+async def admin_delay_start(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    message_id = int(callback.data.split(":")[-1])
+    content = await store.get_stage_message(message_id)
+    if content is None:
+        await callback.answer("Сообщение не найдено", show_alert=True)
+        return
+
+    await state.set_state(AdminEdit.waiting_delay)
+    await state.update_data(edit_message_id=message_id, edit_key=content.key)
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer(
+            "⏱ Сколько секунд ждать после этого сообщения "
+            "перед следующим?\n"
+            "Напиши число, например: 5\n"
+            "0 — без паузы.",
+            reply_markup=cancel_edit_keyboard(f"admin:edit:{content.key}"),
+        )
+
+
+@router.message(AdminEdit.waiting_delay, F.text)
+async def admin_delay_save(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        await message.answer("Недостаточно прав.")
+        return
+
+    plain = (message.text or "").strip()
+    if plain in ADMIN_REPLY_BUTTONS:
+        await state.clear()
+        if plain == BTN_ADMIN_PANEL:
+            await _show_admin_home(message, store)
+        elif plain == BTN_PENDING:
+            await _show_apps_list(message, store, only_pending=True)
+        elif plain == BTN_ALL:
+            await _show_apps_list(message, store, only_pending=False)
+        elif plain == BTN_TEXTS:
+            await _show_texts_menu(message)
+        elif plain == BTN_PREVIEW:
+            welcome = await store.list_stage_messages("welcome")
+            button = html_to_plain(await store.get_text("apply_button"))
+            await message.answer("👁 Так видят пользователи на /start:")
+            await answer_stage_messages(
+                message, welcome, reply_markup=apply_keyboard(button)
+            )
+        return
+
+    if not plain.isdigit():
+        await message.answer("Нужно целое число секунд, например 5.")
+        return
+
+    data = await state.get_data()
+    message_id = data.get("edit_message_id")
+    key = str(data.get("edit_key", ""))
+    if message_id is None or key not in default_texts.TEXT_KEYS:
+        await state.clear()
+        await message.answer("Сессия сброшена.")
+        return
+
+    seconds = int(plain)
+    saved = await store.set_delay_after(int(message_id), seconds)
+    await state.clear()
+    if saved is None:
+        await message.answer("Сообщение не найдено.")
+        return
+
+    await message.answer(
+        f"✅ Пауза после сообщения #{saved.position + 1}: {saved.delay_after_sec}с"
+    )
+    await _show_stage_editor(message, store, key)
+    await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
+
+
+@router.message(AdminEdit.waiting_delay)
+async def admin_delay_invalid(message: Message, settings: Settings) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await message.answer("Пришли число секунд, например 5.")
 
 
 @router.callback_query(F.data.startswith("admin:replace:"))

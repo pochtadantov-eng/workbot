@@ -73,10 +73,21 @@ class ApplicationStore:
                     position INTEGER NOT NULL,
                     value TEXT NOT NULL DEFAULT '',
                     media_type TEXT,
-                    media_file_id TEXT
+                    media_file_id TEXT,
+                    delay_after_sec INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            stage_cols = {
+                row[1]
+                for row in await (
+                    await db.execute("PRAGMA table_info(bot_stage_messages)")
+                ).fetchall()
+            }
+            if "delay_after_sec" not in stage_cols:
+                await db.execute(
+                    "ALTER TABLE bot_stage_messages ADD COLUMN delay_after_sec INTEGER NOT NULL DEFAULT 0"
+                )
             await db.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_stage_messages_key_pos
@@ -140,8 +151,8 @@ class ApplicationStore:
                 await db.execute(
                     """
                     INSERT INTO bot_stage_messages (
-                        stage_key, position, value, media_type, media_file_id
-                    ) VALUES (?, 0, ?, ?, ?)
+                        stage_key, position, value, media_type, media_file_id, delay_after_sec
+                    ) VALUES (?, 0, ?, ?, ?, 0)
                     """,
                     (key, value, media_type, media_file_id),
                 )
@@ -153,7 +164,7 @@ class ApplicationStore:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 """
-                SELECT id, stage_key, position, value, media_type, media_file_id
+                SELECT id, stage_key, position, value, media_type, media_file_id, delay_after_sec
                 FROM bot_stage_messages
                 WHERE stage_key = ?
                 ORDER BY position ASC, id ASC
@@ -170,6 +181,7 @@ class ApplicationStore:
                         media_file_id=row["media_file_id"],
                         message_id=int(row["id"]),
                         position=int(row["position"]),
+                        delay_after_sec=int(row["delay_after_sec"] or 0),
                     )
                     for row in rows
                 ]
@@ -189,7 +201,7 @@ class ApplicationStore:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 """
-                SELECT id, stage_key, position, value, media_type, media_file_id
+                SELECT id, stage_key, position, value, media_type, media_file_id, delay_after_sec
                 FROM bot_stage_messages
                 WHERE id = ?
                 """,
@@ -205,6 +217,7 @@ class ApplicationStore:
                 media_file_id=row["media_file_id"],
                 message_id=int(row["id"]),
                 position=int(row["position"]),
+                delay_after_sec=int(row["delay_after_sec"] or 0),
             )
 
     async def _next_position(self, db: aiosqlite.Connection, key: str) -> int:
@@ -255,8 +268,8 @@ class ApplicationStore:
             cursor = await db.execute(
                 """
                 INSERT INTO bot_stage_messages (
-                    stage_key, position, value, media_type, media_file_id
-                ) VALUES (?, ?, ?, ?, ?)
+                    stage_key, position, value, media_type, media_file_id, delay_after_sec
+                ) VALUES (?, ?, ?, ?, ?, 0)
                 """,
                 (key, position, value, media_type, media_file_id),
             )
@@ -322,8 +335,8 @@ class ApplicationStore:
                 await db.execute(
                     """
                     INSERT INTO bot_stage_messages (
-                        stage_key, position, value, media_type, media_file_id
-                    ) VALUES (?, 0, ?, NULL, NULL)
+                        stage_key, position, value, media_type, media_file_id, delay_after_sec
+                    ) VALUES (?, 0, ?, NULL, NULL, 0)
                     """,
                     (current.key, fallback),
                 )
@@ -352,8 +365,8 @@ class ApplicationStore:
             cursor = await db.execute(
                 """
                 INSERT INTO bot_stage_messages (
-                    stage_key, position, value, media_type, media_file_id
-                ) VALUES (?, 0, ?, ?, ?)
+                    stage_key, position, value, media_type, media_file_id, delay_after_sec
+                ) VALUES (?, 0, ?, ?, ?, 0)
                 """,
                 (key, value, media_type, media_file_id),
             )
@@ -363,6 +376,19 @@ class ApplicationStore:
         content = await self.get_stage_message(message_id)
         assert content is not None
         return content
+
+    async def set_delay_after(self, message_id: int, seconds: int) -> StageContent | None:
+        seconds = max(0, min(int(seconds), 600))
+        current = await self.get_stage_message(message_id)
+        if current is None:
+            return None
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "UPDATE bot_stage_messages SET delay_after_sec = ? WHERE id = ?",
+                (seconds, message_id),
+            )
+            await db.commit()
+        return await self.get_stage_message(message_id)
 
     async def set_text(self, key: str, value: str) -> None:
         await self.set_stage(key, value, clear_media=True)

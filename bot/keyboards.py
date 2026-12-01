@@ -118,8 +118,10 @@ def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
     for index, item in enumerate(messages, start=1):
         mark = "🖼" if getattr(item, "has_media", False) else "💬"
         preview = (getattr(item, "text", "") or "").replace("\n", " ")
-        preview = preview[:28] + ("…" if len(preview) > 28 else "")
-        label = f"{mark} {index}. {preview or 'без текста'}"
+        preview = preview[:24] + ("…" if len(preview) > 24 else "")
+        delay = int(getattr(item, "delay_after_sec", 0) or 0)
+        delay_part = f" · ⏱{delay}с" if delay > 0 and index < len(messages) else ""
+        label = f"{mark} {index}. {preview or 'без текста'}{delay_part}"
         message_id = getattr(item, "message_id", None)
         if message_id is None:
             continue
@@ -152,15 +154,32 @@ def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def stage_message_actions_keyboard(key: str, message_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+def stage_message_actions_keyboard(
+    key: str,
+    message_id: int,
+    *,
+    delay_after_sec: int = 0,
+    show_delay: bool = True,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text="✏️ Заменить",
+                callback_data=f"admin:replace:{message_id}",
+            )
+        ]
+    ]
+    if show_delay:
+        rows.append(
             [
                 InlineKeyboardButton(
-                    text="✏️ Заменить",
-                    callback_data=f"admin:replace:{message_id}",
+                    text=f"⏱ Пауза после: {delay_after_sec}с",
+                    callback_data=f"admin:delay:{message_id}",
                 )
-            ],
+            ]
+        )
+    rows.extend(
+        [
             [
                 InlineKeyboardButton(
                     text="🗑 Удалить",
@@ -175,3 +194,4 @@ def stage_message_actions_keyboard(key: str, message_id: int) -> InlineKeyboardM
             ],
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)

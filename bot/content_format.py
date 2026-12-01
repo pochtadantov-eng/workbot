@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from html import escape, unescape
@@ -24,6 +25,7 @@ class StageContent:
     media_file_id: str | None = None
     message_id: int | None = None
     position: int = 0
+    delay_after_sec: int = 0
 
     @property
     def has_media(self) -> bool:
@@ -125,6 +127,8 @@ async def answer_stage_messages(
     for index, content in enumerate(messages):
         markup = reply_markup if index == len(messages) - 1 else None
         await answer_stage(target, content, reply_markup=markup)
+        if index < len(messages) - 1 and content.delay_after_sec > 0:
+            await asyncio.sleep(content.delay_after_sec)
 
 
 async def send_stage(bot, chat_id: int, content: StageContent, **kwargs):
@@ -164,3 +168,5 @@ async def send_stage_messages(bot, chat_id: int, messages: list[StageContent], *
     for index, content in enumerate(messages):
         markup = reply_markup if index == len(messages) - 1 else None
         await send_stage(bot, chat_id, content, reply_markup=markup, **kwargs)
+        if index < len(messages) - 1 and content.delay_after_sec > 0:
+            await asyncio.sleep(content.delay_after_sec)

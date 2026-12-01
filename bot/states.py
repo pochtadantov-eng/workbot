@@ -7,3 +7,4 @@ class ApplicationForm(StatesGroup):
 
 class AdminEdit(StatesGroup):
     waiting_text = State()
+    waiting_delay = State()

@@ -122,3 +122,17 @@ async def test_multiple_stage_messages(tmp_path: Path) -> None:
     left = await store.list_stage_messages("welcome")
     assert len(left) == 1
     assert left[0].text == "Сообщение 1"
+
+
+@pytest.mark.asyncio
+async def test_delay_after_between_messages(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+    first = await store.set_stage("welcome", "A")
+    await store.add_stage_message("welcome", "B")
+    updated = await store.set_delay_after(first.message_id, 5)
+    assert updated is not None
+    assert updated.delay_after_sec == 5
+    messages = await store.list_stage_messages("welcome")
+    assert messages[0].delay_after_sec == 5
+    assert messages[1].delay_after_sec == 0
