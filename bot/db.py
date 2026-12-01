@@ -7,6 +7,7 @@ from pathlib import Path
 import aiosqlite
 
 from bot import texts as default_texts
+from bot.content_format import StageContent
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,10 +52,19 @@ class ApplicationStore:
                 """
                 CREATE TABLE IF NOT EXISTS bot_texts (
                     key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
+                    value TEXT NOT NULL,
+                    media_type TEXT,
+                    media_file_id TEXT
                 )
                 """
             )
+            text_cursor = await db.execute("PRAGMA table_info(bot_texts)")
+            text_cols = {row[1] for row in await text_cursor.fetchall()}
+            if "media_type" not in text_cols:
+                await db.execute("ALTER TABLE bot_texts ADD COLUMN media_type TEXT")
+            if "media_file_id" not in text_cols:
+                await db.execute("ALTER TABLE bot_texts ADD COLUMN media_file_id TEXT")
+
             for key, (_title, value) in default_texts.TEXT_KEYS.items():
                 await db.execute(
                     "INSERT OR IGNORE INTO bot_texts (key, value) VALUES (?, ?)",
@@ -62,28 +72,61 @@ class ApplicationStore:
                 )
             await db.commit()
 
-    async def get_text(self, key: str) -> str:
+    async def get_stage(self, key: str) -> StageContent:
         async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
             cursor = await db.execute(
-                "SELECT value FROM bot_texts WHERE key = ?",
+                """
+                SELECT key, value, media_type, media_file_id
+                FROM bot_texts
+                WHERE key = ?
+                """,
                 (key,),
             )
             row = await cursor.fetchone()
-            if row and row[0]:
-                return str(row[0])
+            if row:
+                return StageContent(
+                    key=str(row["key"]),
+                    text=str(row["value"] or ""),
+                    media_type=row["media_type"],
+                    media_file_id=row["media_file_id"],
+                )
         _title, fallback = default_texts.TEXT_KEYS.get(key, (key, key))
-        return fallback
+        return StageContent(key=key, text=fallback)
 
-    async def set_text(self, key: str, value: str) -> None:
+    async def get_text(self, key: str) -> str:
+        return (await self.get_stage(key)).text
+
+    async def set_stage(
+        self,
+        key: str,
+        value: str,
+        *,
+        media_type: str | None = None,
+        media_file_id: str | None = None,
+        clear_media: bool = False,
+    ) -> StageContent:
         async with aiosqlite.connect(self.path) as db:
+            if clear_media:
+                media_type = None
+                media_file_id = None
             await db.execute(
                 """
-                INSERT INTO bot_texts (key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                INSERT INTO bot_texts (key, value, media_type, media_file_id)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    media_type = excluded.media_type,
+                    media_file_id = excluded.media_file_id
                 """,
-                (key, value),
+                (key, value, media_type, media_file_id),
             )
             await db.commit()
+        return await self.get_stage(key)
+
+    async def set_text(self, key: str, value: str) -> None:
+        # Text-only save clears previously attached media.
+        await self.set_stage(key, value, clear_media=True)
 
     async def has_application(self, user_id: int) -> bool:
         async with aiosqlite.connect(self.path) as db:

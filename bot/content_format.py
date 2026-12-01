@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from html import escape, unescape
 
 from aiogram.enums import ParseMode
@@ -12,12 +13,31 @@ TG_EMOJI_RE = re.compile(
 )
 TAG_RE = re.compile(r"<[^>]+>")
 
+MEDIA_CAPTION_LIMIT = 1024
+
+
+@dataclass(frozen=True, slots=True)
+class StageContent:
+    key: str
+    text: str
+    media_type: str | None = None
+    media_file_id: str | None = None
+
+    @property
+    def has_media(self) -> bool:
+        return bool(self.media_type and self.media_file_id)
+
 
 def message_to_html(message: Message) -> str:
     """Keep custom Telegram emoji ids via HTML (<tg-emoji ...>)."""
     html = getattr(message, "html_text", None)
     if html:
         return html.strip()
+    caption_html = getattr(message, "html_caption", None)
+    if caption_html:
+        return caption_html.strip()
+    if message.caption:
+        return escape(message.caption.strip())
     return escape((message.text or "").strip())
 
 
@@ -26,6 +46,24 @@ def html_to_plain(value: str) -> str:
     plain = TG_EMOJI_RE.sub(r"\2", value)
     plain = TAG_RE.sub("", plain)
     return unescape(plain).strip()
+
+
+def extract_media(message: Message) -> tuple[str | None, str | None]:
+    """Return (media_type, file_id) for photo / GIF / animation."""
+    if message.photo:
+        return "photo", message.photo[-1].file_id
+    if message.animation:
+        return "animation", message.animation.file_id
+    document = message.document
+    if document:
+        mime = (document.mime_type or "").lower()
+        name = (document.file_name or "").lower()
+        if mime in {"image/gif", "video/mp4"} or name.endswith((".gif", ".mp4")):
+            # Prefer animation send path for gif/mp4 documents when possible.
+            return "animation", document.file_id
+        if mime.startswith("image/"):
+            return "photo", document.file_id
+    return None, None
 
 
 async def answer_html(target: Message, text: str, **kwargs):
@@ -38,3 +76,68 @@ async def edit_html(target: Message, text: str, **kwargs):
 
 async def send_html(bot, chat_id: int, text: str, **kwargs):
     return await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, **kwargs)
+
+
+async def answer_stage(target: Message, content: StageContent, **kwargs):
+    """Send stage copy as text, or photo/GIF + caption."""
+    text = content.text or ""
+    reply_markup = kwargs.pop("reply_markup", None)
+
+    if not content.has_media:
+        if not text:
+            return await target.answer(" ", reply_markup=reply_markup)
+        return await answer_html(target, text, reply_markup=reply_markup, **kwargs)
+
+    file_id = content.media_file_id
+    assert file_id is not None
+    media_type = content.media_type
+
+    use_caption = bool(text) and len(text) <= MEDIA_CAPTION_LIMIT
+    caption = text if use_caption else None
+    common = {
+        "caption": caption,
+        "parse_mode": ParseMode.HTML if caption else None,
+        "reply_markup": reply_markup if use_caption or not text else None,
+        **kwargs,
+    }
+
+    if media_type == "photo":
+        sent = await target.answer_photo(file_id, **common)
+    elif media_type == "animation":
+        sent = await target.answer_animation(file_id, **common)
+    else:
+        sent = await target.answer_document(file_id, **common)
+
+    if text and not use_caption:
+        await answer_html(target, text, reply_markup=reply_markup)
+    return sent
+
+
+async def send_stage(bot, chat_id: int, content: StageContent, **kwargs):
+    text = content.text or ""
+    reply_markup = kwargs.pop("reply_markup", None)
+
+    if not content.has_media:
+        return await send_html(bot, chat_id, text, reply_markup=reply_markup, **kwargs)
+
+    file_id = content.media_file_id
+    assert file_id is not None
+    use_caption = bool(text) and len(text) <= MEDIA_CAPTION_LIMIT
+    caption = text if use_caption else None
+    common = {
+        "caption": caption,
+        "parse_mode": ParseMode.HTML if caption else None,
+        "reply_markup": reply_markup if use_caption or not text else None,
+        **kwargs,
+    }
+
+    if content.media_type == "photo":
+        sent = await bot.send_photo(chat_id, file_id, **common)
+    elif content.media_type == "animation":
+        sent = await bot.send_animation(chat_id, file_id, **common)
+    else:
+        sent = await bot.send_document(chat_id, file_id, **common)
+
+    if text and not use_caption:
+        await send_html(bot, chat_id, text, reply_markup=reply_markup)
+    return sent

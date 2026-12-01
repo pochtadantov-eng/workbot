@@ -10,11 +10,11 @@ from html import escape
 from bot import texts as default_texts
 from bot.config import Settings
 from bot.content_format import (
-    answer_html,
-    edit_html,
+    answer_stage,
+    extract_media,
     html_to_plain,
     message_to_html,
-    send_html,
+    send_stage,
 )
 from bot.db import Application, ApplicationStore
 from bot.keyboards import (
@@ -184,10 +184,10 @@ async def reply_preview(
     if not await _ensure_admin(message.from_user, settings):
         return
     await state.clear()
-    welcome = await store.get_text("welcome")
+    welcome = await store.get_stage("welcome")
     button = html_to_plain(await store.get_text("apply_button"))
     await message.answer("👁 Так видят пользователи на /start:")
-    await answer_html(message, welcome, reply_markup=apply_keyboard(button))
+    await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
 
 
 @router.callback_query(F.data == "admin:home")
@@ -283,9 +283,8 @@ async def admin_accept(
     app = await store.set_status(user_id, "accepted")
     await callback.answer("Принято")
     if app and callback.bot:
-        notice = await store.get_text("accepted")
         try:
-            await send_html(callback.bot, user_id, notice)
+            await send_stage(callback.bot, user_id, await store.get_stage("accepted"))
         except Exception:
             pass
     if callback.message and app:
@@ -309,9 +308,8 @@ async def admin_reject(
     app = await store.set_status(user_id, "rejected")
     await callback.answer("Отклонено")
     if app and callback.bot:
-        notice = await store.get_text("rejected")
         try:
-            await send_html(callback.bot, user_id, notice)
+            await send_stage(callback.bot, user_id, await store.get_stage("rejected"))
         except Exception:
             pass
     if callback.message and app:
@@ -356,7 +354,7 @@ async def admin_texts(
     if callback.message:
         await callback.message.edit_text(
             "📝 Выберите текст этапа.\n"
-            "Можно менять формулировки и добавлять эмодзи 🙂🔥✨",
+            "Можно текст, эмодзи, а также фото+текст или GIF+текст.",
             reply_markup=texts_menu_keyboard(),
         )
 
@@ -378,23 +376,88 @@ async def admin_edit_start(
         return
 
     title, _default = default_texts.TEXT_KEYS[key]
-    current = await store.get_text(key)
+    current = await store.get_stage(key)
     await state.set_state(AdminEdit.waiting_text)
     await state.update_data(edit_key=key)
     await callback.answer()
     if callback.message:
+        media_hint = (
+            "Сейчас есть медиа (фото/GIF).\n"
+            if current.has_media
+            else ""
+        )
         await callback.message.edit_text(
             f"✏️ Редактирование: {title}\n"
             f"Ключ: {key}\n\n"
-            "Текущий текст ниже. Пришлите новый одним сообщением.\n"
-            "Можно обычные и кастомные эмодзи Telegram.",
+            f"{media_hint}"
+            "Пришлите новый вариант одним сообщением:\n"
+            "• только текст\n"
+            "• фото + подпись\n"
+            "• GIF + подпись\n"
+            "Эмодзи тоже можно.",
             reply_markup=cancel_edit_keyboard(),
         )
-        await answer_html(callback.message, current)
+        await answer_stage(callback.message, current)
+
+
+async def _save_stage_from_message(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    *,
+    with_media: bool,
+) -> None:
+    data = await state.get_data()
+    key = str(data.get("edit_key", ""))
+    if key not in default_texts.TEXT_KEYS:
+        await state.clear()
+        await message.answer(
+            "Сессия редактирования сброшена.",
+            reply_markup=admin_reply_keyboard(),
+        )
+        return
+
+    if key == "apply_button" and with_media:
+        await message.answer("Для кнопки нужен только текст, без фото/GIF.")
+        return
+
+    html_value = message_to_html(message)
+    media_type, media_file_id = extract_media(message) if with_media else (None, None)
+
+    if with_media and not media_file_id:
+        await message.answer("Не удалось прочитать фото/GIF. Попробуйте ещё раз.")
+        return
+
+    if not html_value and not media_file_id:
+        await message.answer("Пришлите текст или фото/GIF с подписью.")
+        return
+
+    if not html_value:
+        # Media without caption: keep previous text if any.
+        html_value = (await store.get_stage(key)).text
+
+    if with_media:
+        content = await store.set_stage(
+            key,
+            html_value,
+            media_type=media_type,
+            media_file_id=media_file_id,
+        )
+    else:
+        content = await store.set_stage(key, html_value, clear_media=True)
+
+    await state.clear()
+    title, _default = default_texts.TEXT_KEYS[key]
+    await message.answer(
+        f"✅ Сохранено: {escape(title)}",
+        reply_markup=texts_menu_keyboard(),
+    )
+    await answer_stage(message, content)
+    await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
 
 
 @router.message(AdminEdit.waiting_text, F.text)
-async def admin_edit_save(
+async def admin_edit_save_text(
     message: Message,
     state: FSMContext,
     store: ApplicationStore,
@@ -417,40 +480,30 @@ async def admin_edit_save(
         elif plain == BTN_TEXTS:
             await _show_texts_menu(message)
         elif plain == BTN_PREVIEW:
-            welcome = await store.get_text("welcome")
+            welcome = await store.get_stage("welcome")
             button = html_to_plain(await store.get_text("apply_button"))
             await message.answer("👁 Так видят пользователи на /start:")
-            await answer_html(message, welcome, reply_markup=apply_keyboard(button))
+            await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
         return
 
-    data = await state.get_data()
-    key = str(data.get("edit_key", ""))
-    if key not in default_texts.TEXT_KEYS:
-        await state.clear()
-        await message.answer(
-            "Сессия редактирования сброшена.",
-            reply_markup=admin_reply_keyboard(),
-        )
-        return
+    await _save_stage_from_message(message, state, store, with_media=False)
 
-    html_value = message_to_html(message)
-    if not html_value:
-        await message.answer("Текст пустой. Пришлите новый вариант.")
-        return
 
-    await store.set_text(key, html_value)
-    await state.clear()
-    title, _default = default_texts.TEXT_KEYS[key]
-    await message.answer(
-        f"✅ Сохранено: {escape(title)}",
-        reply_markup=texts_menu_keyboard(),
-    )
-    await answer_html(message, html_value)
-    await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
+@router.message(AdminEdit.waiting_text, F.photo | F.animation | F.document)
+async def admin_edit_save_media(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        await message.answer("Недостаточно прав.")
+        return
+    await _save_stage_from_message(message, state, store, with_media=True)
 
 
 @router.message(AdminEdit.waiting_text)
 async def admin_edit_invalid(message: Message, settings: Settings) -> None:
     if not await _ensure_admin(message.from_user, settings):
         return
-    await message.answer("Пришлите обычный текст (эмодзи можно).")
+    await message.answer("Пришлите текст, фото+текст или GIF+текст.")

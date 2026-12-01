@@ -78,3 +78,23 @@ async def test_accept_and_edit_texts(tmp_path: Path) -> None:
     assert pending == []
     accepted = await store.list_applications(status="accepted")
     assert len(accepted) == 1
+
+
+@pytest.mark.asyncio
+async def test_stage_media_roundtrip(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+
+    saved = await store.set_stage(
+        "welcome",
+        "Текст с фото",
+        media_type="photo",
+        media_file_id="AgACAgIAAxkBA",
+    )
+    assert saved.has_media is True
+    assert saved.media_type == "photo"
+    assert saved.media_file_id == "AgACAgIAAxkBA"
+
+    cleared = await store.set_stage("welcome", "Только текст", clear_media=True)
+    assert cleared.has_media is False
+    assert cleared.text == "Только текст"

@@ -5,7 +5,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import texts as default_texts
 from bot.config import Settings
-from bot.content_format import answer_html, html_to_plain
+from bot.content_format import answer_stage, html_to_plain
 from bot.db import ApplicationStore
 from bot.keyboards import admin_reply_keyboard, apply_keyboard
 from bot.states import ApplicationForm
@@ -24,9 +24,9 @@ async def cmd_start(
     user = message.from_user
 
     if user and settings.is_admin(user.id, user.username):
-        welcome = await store.get_text("welcome")
+        welcome = await store.get_stage("welcome")
         button = html_to_plain(await store.get_text("apply_button"))
-        await answer_html(message, welcome, reply_markup=apply_keyboard(button))
+        await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
         pending = await store.list_applications(status="pending")
         await message.answer(
             "🛠 Ты в режиме админа.\n"
@@ -38,12 +38,12 @@ async def cmd_start(
         return
 
     if user and await store.has_application(user.id):
-        await answer_html(message, await store.get_text("already_submitted"))
+        await answer_stage(message, await store.get_stage("already_submitted"))
         return
 
-    welcome = await store.get_text("welcome")
+    welcome = await store.get_stage("welcome")
     button = html_to_plain(await store.get_text("apply_button"))
-    await answer_html(message, welcome, reply_markup=apply_keyboard(button))
+    await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
 
 
 @router.message(Command("cancel"))
@@ -67,12 +67,12 @@ async def on_apply(
     ):
         await callback.answer()
         if callback.message:
-            await answer_html(
-                callback.message, await store.get_text("already_submitted")
+            await answer_stage(
+                callback.message, await store.get_stage("already_submitted")
             )
         return
 
     await state.set_state(ApplicationForm.waiting_source)
     await callback.answer()
     if callback.message:
-        await answer_html(callback.message, await store.get_text("source_question"))
+        await answer_stage(callback.message, await store.get_stage("source_question"))
