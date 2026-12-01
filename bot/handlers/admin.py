@@ -57,7 +57,6 @@ def _format_app(app: Application) -> str:
         f"Статус: {status}\n"
         f"Имя: {app.full_name}\n"
         f"Username: {username}\n"
-        f"Откуда узнали: {app.source}\n"
         f"Ответы:\n{app.answers}\n"
         f"Время: {app.created_at}"
     )

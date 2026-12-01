@@ -7,6 +7,7 @@ from bot import texts as default_texts
 from bot.config import Settings
 from bot.content_format import answer_stage, html_to_plain
 from bot.db import ApplicationStore
+from bot.form_message import build_application_form_message
 from bot.keyboards import admin_reply_keyboard, apply_keyboard
 from bot.states import ApplicationForm
 
@@ -72,7 +73,8 @@ async def on_apply(
             )
         return
 
-    await state.set_state(ApplicationForm.waiting_source)
+    await state.set_state(ApplicationForm.waiting_answers)
     await callback.answer()
     if callback.message:
-        await answer_stage(callback.message, await store.get_stage("source_question"))
+        form_message = await build_application_form_message(store)
+        await answer_stage(callback.message, form_message)
