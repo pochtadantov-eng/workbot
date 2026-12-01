@@ -10,7 +10,19 @@
 4. После отправки анкеты: «Заявка успешно отправлена»
 5. Повторный `/start` — «Ваша заявка уже была отправлена»
 
-## Быстрый старт
+## Самый простой запуск с телефона (без VPS)
+
+1. Создай бота у [@BotFather](https://t.me/BotFather) → скопируй токен.
+2. Открой [render.com](https://render.com) → Sign up через GitHub.
+3. **New +** → **Background Worker** → выбери репозиторий `workbot`.
+4. Runtime: **Docker** (или укажи start command: `python -m bot.main`).
+5. Environment → добавь `BOT_TOKEN` = токен из BotFather.
+6. **Create / Deploy**.
+7. В Telegram открой бота → `/start`.
+
+VPS и консоль для этого не нужны.
+
+## Запуск на своём сервере / ПК
 
 1. Создайте бота у [@BotFather](https://t.me/BotFather) и скопируйте токен.
 2. Установите зависимости:
@@ -34,6 +46,8 @@ cp .env.example .env
 ```bash
 python -m bot.main
 ```
+
+Или одной командой на Linux VPS: `bash setup.sh`
 
 ## Тесты
 
