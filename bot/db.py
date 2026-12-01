@@ -71,44 +71,29 @@ class ApplicationStore:
                     (key, value),
                 )
 
-            # One-time split: old combined application_form -> intro + form.
-            cursor = await db.execute(
-                "SELECT value FROM bot_texts WHERE key = 'application_form'"
-            )
-            row = await cursor.fetchone()
+            # Merge legacy intro back into the single application_form text.
             intro_row = await (
                 await db.execute(
                     "SELECT value FROM bot_texts WHERE key = 'application_form_intro'"
                 )
             ).fetchone()
-            if row and row[0]:
-                current = str(row[0])
-                marker = "1) Возраст"
-                if marker in current and current.strip().startswith(
-                    ("заполни", "Заполни", "Запомните", "запомните", "Заполните")
-                ):
-                    before, _, after = current.partition(marker)
-                    intro = before.strip().rstrip(":").strip() or default_texts.APPLICATION_FORM_INTRO
-                    form = (marker + after).strip()
-                    await db.execute(
-                        """
-                        INSERT INTO bot_texts (key, value) VALUES (?, ?)
-                        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-                        """,
-                        ("application_form_intro", intro),
-                    )
+            form_row = await (
+                await db.execute(
+                    "SELECT value FROM bot_texts WHERE key = 'application_form'"
+                )
+            ).fetchone()
+            if intro_row and intro_row[0]:
+                intro = str(intro_row[0]).strip()
+                form = str(form_row[0]).strip() if form_row and form_row[0] else ""
+                if intro and intro not in form:
+                    merged = f"{intro}\n\n{form}".strip() if form else intro
                     await db.execute(
                         "UPDATE bot_texts SET value = ? WHERE key = 'application_form'",
-                        (form,),
+                        (merged,),
                     )
-                elif intro_row is None:
-                    await db.execute(
-                        "INSERT OR IGNORE INTO bot_texts (key, value) VALUES (?, ?)",
-                        (
-                            "application_form_intro",
-                            default_texts.APPLICATION_FORM_INTRO,
-                        ),
-                    )
+                await db.execute(
+                    "DELETE FROM bot_texts WHERE key = 'application_form_intro'"
+                )
             await db.commit()
 
     async def get_stage(self, key: str) -> StageContent:

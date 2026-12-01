@@ -20,9 +20,9 @@ WELCOME = (
 
 APPLY_BUTTON = "подать заявку"
 
-APPLICATION_FORM_INTRO = "Заполните анкету ниже 👇"
-
 APPLICATION_FORM = (
+    "Заполните анкету ниже 👇\n"
+    "\n"
     "1) Возраст\n"
     "2) Сколько времени готов уделять?\n"
     "3) есть ли опыт?\n"
@@ -64,8 +64,7 @@ NEED_TEXT = "Пожалуйста, ответьте текстом."
 TEXT_KEYS: dict[str, tuple[str, str]] = {
     "welcome": ("Приветствие /start", WELCOME),
     "apply_button": ("Текст кнопки «подать заявку»", APPLY_BUTTON),
-    "application_form_intro": ("Текст перед анкетой", APPLICATION_FORM_INTRO),
-    "application_form": ("Сама анкета", APPLICATION_FORM),
+    "application_form": ("Анкета", APPLICATION_FORM),
     "application_success": ("После отправки заявки", APPLICATION_SUCCESS),
     "already_submitted": ("Повторный /start", ALREADY_SUBMITTED),
     "accepted": ("Сообщение при принятии", ACCEPTED),
