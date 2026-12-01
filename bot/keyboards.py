@@ -105,9 +105,73 @@ def applications_list_keyboard(apps: list[Application]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def cancel_edit_keyboard() -> InlineKeyboardMarkup:
+def cancel_edit_keyboard(back_callback: str = "admin:texts") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="↩️ Отмена", callback_data="admin:texts")]
+            [InlineKeyboardButton(text="↩️ Отмена", callback_data=back_callback)]
+        ]
+    )
+
+
+def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for index, item in enumerate(messages, start=1):
+        mark = "🖼" if getattr(item, "has_media", False) else "💬"
+        preview = (getattr(item, "text", "") or "").replace("\n", " ")
+        preview = preview[:28] + ("…" if len(preview) > 28 else "")
+        label = f"{mark} {index}. {preview or 'без текста'}"
+        message_id = getattr(item, "message_id", None)
+        if message_id is None:
+            continue
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label[:64],
+                    callback_data=f"admin:msg:{message_id}",
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ Добавить сообщение",
+                callback_data=f"admin:add:{key}",
+            )
+        ]
+    )
+    if key != "apply_button":
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="👁 Превью этапа",
+                    callback_data=f"admin:preview:{key}",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="⬅️ К текстам", callback_data="admin:texts")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def stage_message_actions_keyboard(key: str, message_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✏️ Заменить",
+                    callback_data=f"admin:replace:{message_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🗑 Удалить",
+                    callback_data=f"admin:delmsg:{message_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⬅️ К этапу",
+                    callback_data=f"admin:edit:{key}",
+                )
+            ],
         ]
     )

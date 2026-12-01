@@ -98,3 +98,27 @@ async def test_stage_media_roundtrip(tmp_path: Path) -> None:
     cleared = await store.set_stage("welcome", "Только текст", clear_media=True)
     assert cleared.has_media is False
     assert cleared.text == "Только текст"
+
+
+@pytest.mark.asyncio
+async def test_multiple_stage_messages(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+
+    await store.set_stage("welcome", "Сообщение 1")
+    second = await store.add_stage_message(
+        "welcome",
+        "Сообщение 2",
+        media_type="animation",
+        media_file_id="CgACAgIAAxkBA",
+    )
+    messages = await store.list_stage_messages("welcome")
+    assert len(messages) == 2
+    assert messages[0].text == "Сообщение 1"
+    assert messages[1].message_id == second.message_id
+    assert messages[1].has_media is True
+
+    await store.delete_stage_message(second.message_id)
+    left = await store.list_stage_messages("welcome")
+    assert len(left) == 1
+    assert left[0].text == "Сообщение 1"

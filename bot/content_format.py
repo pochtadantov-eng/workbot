@@ -22,6 +22,8 @@ class StageContent:
     text: str
     media_type: str | None = None
     media_file_id: str | None = None
+    message_id: int | None = None
+    position: int = 0
 
     @property
     def has_media(self) -> bool:
@@ -59,7 +61,6 @@ def extract_media(message: Message) -> tuple[str | None, str | None]:
         mime = (document.mime_type or "").lower()
         name = (document.file_name or "").lower()
         if mime in {"image/gif", "video/mp4"} or name.endswith((".gif", ".mp4")):
-            # Prefer animation send path for gif/mp4 documents when possible.
             return "animation", document.file_id
         if mime.startswith("image/"):
             return "photo", document.file_id
@@ -70,16 +71,12 @@ async def answer_html(target: Message, text: str, **kwargs):
     return await target.answer(text, parse_mode=ParseMode.HTML, **kwargs)
 
 
-async def edit_html(target: Message, text: str, **kwargs):
-    return await target.edit_text(text, parse_mode=ParseMode.HTML, **kwargs)
-
-
 async def send_html(bot, chat_id: int, text: str, **kwargs):
     return await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, **kwargs)
 
 
 async def answer_stage(target: Message, content: StageContent, **kwargs):
-    """Send stage copy as text, or photo/GIF + caption."""
+    """Send one stage message as text, or photo/GIF + caption."""
     text = content.text or ""
     reply_markup = kwargs.pop("reply_markup", None)
 
@@ -113,6 +110,23 @@ async def answer_stage(target: Message, content: StageContent, **kwargs):
     return sent
 
 
+async def answer_stage_messages(
+    target: Message,
+    messages: list[StageContent],
+    *,
+    reply_markup=None,
+) -> None:
+    """Send all messages of a stage in order. Keyboard attaches to the last one."""
+    if not messages:
+        if reply_markup is not None:
+            await target.answer(" ", reply_markup=reply_markup)
+        return
+
+    for index, content in enumerate(messages):
+        markup = reply_markup if index == len(messages) - 1 else None
+        await answer_stage(target, content, reply_markup=markup)
+
+
 async def send_stage(bot, chat_id: int, content: StageContent, **kwargs):
     text = content.text or ""
     reply_markup = kwargs.pop("reply_markup", None)
@@ -141,3 +155,12 @@ async def send_stage(bot, chat_id: int, content: StageContent, **kwargs):
     if text and not use_caption:
         await send_html(bot, chat_id, text, reply_markup=reply_markup)
     return sent
+
+
+async def send_stage_messages(bot, chat_id: int, messages: list[StageContent], **kwargs) -> None:
+    reply_markup = kwargs.pop("reply_markup", None)
+    if not messages:
+        return
+    for index, content in enumerate(messages):
+        markup = reply_markup if index == len(messages) - 1 else None
+        await send_stage(bot, chat_id, content, reply_markup=markup, **kwargs)

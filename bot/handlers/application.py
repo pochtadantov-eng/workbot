@@ -4,7 +4,7 @@ from aiogram.types import Message
 
 from bot import texts as default_texts
 from bot.config import Settings
-from bot.content_format import answer_stage
+from bot.content_format import answer_stage_messages
 from bot.db import ApplicationStore
 from bot.keyboards import application_action_keyboard
 from bot.states import ApplicationForm
@@ -47,7 +47,9 @@ async def on_answers(
         user.id, user.username
     ):
         await state.clear()
-        await answer_stage(message, await store.get_stage("already_submitted"))
+        await answer_stage_messages(
+            message, await store.list_stage_messages("already_submitted")
+        )
         return
 
     # Allow admin re-submit for testing: replace old row.
@@ -62,7 +64,9 @@ async def on_answers(
         answers=answers,
     )
     await state.clear()
-    await answer_stage(message, await store.get_stage("application_success"))
+    await answer_stage_messages(
+        message, await store.list_stage_messages("application_success")
+    )
 
     if message.bot:
         username = f"@{application.username}" if application.username else "—"

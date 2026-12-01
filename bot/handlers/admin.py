@@ -1,20 +1,21 @@
 from __future__ import annotations
 
+from html import escape
+
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
-from html import escape
-
 from bot import texts as default_texts
 from bot.config import Settings
 from bot.content_format import (
     answer_stage,
+    answer_stage_messages,
     extract_media,
     html_to_plain,
     message_to_html,
-    send_stage,
+    send_stage_messages,
 )
 from bot.db import Application, ApplicationStore
 from bot.keyboards import (
@@ -29,6 +30,8 @@ from bot.keyboards import (
     applications_list_keyboard,
     apply_keyboard,
     cancel_edit_keyboard,
+    stage_message_actions_keyboard,
+    stage_messages_keyboard,
     texts_menu_keyboard,
 )
 from bot.states import AdminEdit
@@ -78,15 +81,8 @@ async def _show_admin_home(target: Message, store: ApplicationStore) -> None:
         "Кнопки внизу экрана — только у тебя.\n"
         "Выберите раздел:"
     )
-    await target.answer(
-        text,
-        reply_markup=admin_menu_keyboard(len(pending)),
-    )
-    # Keep persistent admin reply keyboard visible under the input.
-    await target.answer(
-        "👇 Панель всегда здесь:",
-        reply_markup=admin_reply_keyboard(),
-    )
+    await target.answer(text, reply_markup=admin_menu_keyboard(len(pending)))
+    await target.answer("👇 Панель всегда здесь:", reply_markup=admin_reply_keyboard())
 
 
 async def _show_apps_list(message: Message, store: ApplicationStore, *, only_pending: bool) -> None:
@@ -102,10 +98,26 @@ async def _show_apps_list(message: Message, store: ApplicationStore, *, only_pen
 
 async def _show_texts_menu(message: Message) -> None:
     await message.answer(
-        "📝 Выберите текст этапа.\n"
-        "Можно менять формулировки и добавлять эмодзи 🙂🔥✨",
+        "📝 Выберите этап.\n"
+        "В каждом этапе можно несколько сообщений подряд "
+        "(текст / фото / GIF).",
         reply_markup=texts_menu_keyboard(),
     )
+
+
+async def _show_stage_editor(message: Message, store: ApplicationStore, key: str) -> None:
+    title, _default = default_texts.TEXT_KEYS[key]
+    messages = await store.list_stage_messages(key)
+    await message.answer(
+        f"✏️ Этап: {title}\n"
+        f"Сообщений: {len(messages)}\n"
+        "\n"
+        "Можно добавить несколько сообщений — бот отправит их по порядку.",
+        reply_markup=stage_messages_keyboard(key, messages),
+    )
+    if messages:
+        await message.answer("Сейчас этап выглядит так:")
+        await answer_stage_messages(message, messages)
 
 
 @router.message(Command("admin"))
@@ -183,10 +195,12 @@ async def reply_preview(
     if not await _ensure_admin(message.from_user, settings):
         return
     await state.clear()
-    welcome = await store.get_stage("welcome")
+    welcome = await store.list_stage_messages("welcome")
     button = html_to_plain(await store.get_text("apply_button"))
     await message.answer("👁 Так видят пользователи на /start:")
-    await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
+    await answer_stage_messages(
+        message, welcome, reply_markup=apply_keyboard(button)
+    )
 
 
 @router.callback_query(F.data == "admin:home")
@@ -283,7 +297,11 @@ async def admin_accept(
     await callback.answer("Принято")
     if app and callback.bot:
         try:
-            await send_stage(callback.bot, user_id, await store.get_stage("accepted"))
+            await send_stage_messages(
+                callback.bot,
+                user_id,
+                await store.list_stage_messages("accepted"),
+            )
         except Exception:
             pass
     if callback.message and app:
@@ -308,7 +326,11 @@ async def admin_reject(
     await callback.answer("Отклонено")
     if app and callback.bot:
         try:
-            await send_stage(callback.bot, user_id, await store.get_stage("rejected"))
+            await send_stage_messages(
+                callback.bot,
+                user_id,
+                await store.list_stage_messages("rejected"),
+            )
         except Exception:
             pass
     if callback.message and app:
@@ -352,8 +374,9 @@ async def admin_texts(
     await callback.answer()
     if callback.message:
         await callback.message.edit_text(
-            "📝 Выберите текст этапа.\n"
-            "Можно текст, эмодзи, а также фото+текст или GIF+текст.",
+            "📝 Выберите этап.\n"
+            "В каждом этапе можно несколько сообщений подряд "
+            "(текст / фото / GIF).",
             reply_markup=texts_menu_keyboard(),
         )
 
@@ -374,32 +397,156 @@ async def admin_edit_start(
         await callback.answer("Неизвестный ключ", show_alert=True)
         return
 
-    title, _default = default_texts.TEXT_KEYS[key]
-    current = await store.get_stage(key)
-    await state.set_state(AdminEdit.waiting_text)
-    await state.update_data(edit_key=key)
+    await state.clear()
     await callback.answer()
     if callback.message:
-        media_hint = (
-            "Сейчас есть медиа (фото/GIF).\n"
-            if current.has_media
-            else ""
-        )
+        title, _default = default_texts.TEXT_KEYS[key]
+        messages = await store.list_stage_messages(key)
         await callback.message.edit_text(
-            f"✏️ Редактирование: {title}\n"
-            f"Ключ: {key}\n\n"
-            f"{media_hint}"
-            "Пришлите новый вариант одним сообщением:\n"
-            "• только текст\n"
-            "• фото + подпись\n"
-            "• GIF + подпись\n"
-            "Эмодзи тоже можно.",
-            reply_markup=cancel_edit_keyboard(),
+            f"✏️ Этап: {title}\n"
+            f"Сообщений: {len(messages)}\n"
+            "\n"
+            "Добавляйте несколько сообщений — бот отправит их по порядку.",
+            reply_markup=stage_messages_keyboard(key, messages),
         )
-        await answer_stage(callback.message, current)
 
 
-async def _save_stage_from_message(
+@router.callback_query(F.data.startswith("admin:preview:"))
+async def admin_preview_stage(
+    callback: CallbackQuery,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    key = callback.data.split(":")[-1]
+    if key not in default_texts.TEXT_KEYS:
+        await callback.answer("Неизвестный ключ", show_alert=True)
+        return
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer("👁 Превью этапа:")
+        await answer_stage_messages(
+            callback.message, await store.list_stage_messages(key)
+        )
+
+
+@router.callback_query(F.data.startswith("admin:add:"))
+async def admin_add_message(
+    callback: CallbackQuery,
+    state: FSMContext,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    key = callback.data.split(":")[-1]
+    if key not in default_texts.TEXT_KEYS:
+        await callback.answer("Неизвестный ключ", show_alert=True)
+        return
+    if key == "apply_button":
+        await callback.answer("Для кнопки только одно текстовое сообщение", show_alert=True)
+        return
+
+    await state.set_state(AdminEdit.waiting_text)
+    await state.update_data(edit_mode="add", edit_key=key, edit_message_id=None)
+    await callback.answer()
+    if callback.message:
+        await callback.message.answer(
+            "➕ Пришлите новое сообщение для этапа:\n"
+            "текст, фото+текст или GIF+текст.",
+            reply_markup=cancel_edit_keyboard(f"admin:edit:{key}"),
+        )
+
+
+@router.callback_query(F.data.startswith("admin:msg:"))
+async def admin_message_view(
+    callback: CallbackQuery,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    message_id = int(callback.data.split(":")[-1])
+    content = await store.get_stage_message(message_id)
+    await callback.answer()
+    if not callback.message or content is None:
+        return
+    await callback.message.answer(
+        f"Сообщение #{content.position + 1} этапа «{content.key}»:",
+        reply_markup=stage_message_actions_keyboard(content.key, message_id),
+    )
+    await answer_stage(callback.message, content)
+
+
+@router.callback_query(F.data.startswith("admin:replace:"))
+async def admin_replace_message(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    message_id = int(callback.data.split(":")[-1])
+    content = await store.get_stage_message(message_id)
+    if content is None:
+        await callback.answer("Сообщение не найдено", show_alert=True)
+        return
+
+    await state.set_state(AdminEdit.waiting_text)
+    await state.update_data(
+        edit_mode="replace",
+        edit_key=content.key,
+        edit_message_id=message_id,
+    )
+    await callback.answer()
+    if callback.message:
+        hint = (
+            "Только текст."
+            if content.key == "apply_button"
+            else "текст / фото+текст / GIF+текст."
+        )
+        await callback.message.answer(
+            f"✏️ Пришлите замену для сообщения #{content.position + 1}:\n{hint}",
+            reply_markup=cancel_edit_keyboard(f"admin:edit:{content.key}"),
+        )
+
+
+@router.callback_query(F.data.startswith("admin:delmsg:"))
+async def admin_delete_message(
+    callback: CallbackQuery,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    message_id = int(callback.data.split(":")[-1])
+    content = await store.get_stage_message(message_id)
+    if content is None:
+        await callback.answer("Уже удалено", show_alert=True)
+        return
+    if content.key == "apply_button":
+        await callback.answer("Кнопку нельзя удалить, только заменить", show_alert=True)
+        return
+
+    messages = await store.list_stage_messages(content.key)
+    if len(messages) <= 1:
+        await callback.answer("Нужно хотя бы одно сообщение в этапе", show_alert=True)
+        return
+
+    key = await store.delete_stage_message(message_id)
+    await callback.answer("Удалено")
+    if callback.message and key:
+        await callback.message.answer("🗑 Сообщение удалено.")
+        await _show_stage_editor(callback.message, store, key)
+
+
+async def _save_from_message(
     message: Message,
     state: FSMContext,
     store: ApplicationStore,
@@ -407,7 +554,10 @@ async def _save_stage_from_message(
     with_media: bool,
 ) -> None:
     data = await state.get_data()
+    mode = str(data.get("edit_mode", "replace"))
     key = str(data.get("edit_key", ""))
+    message_id = data.get("edit_message_id")
+
     if key not in default_texts.TEXT_KEYS:
         await state.clear()
         await message.answer(
@@ -431,27 +581,51 @@ async def _save_stage_from_message(
         await message.answer("Пришлите текст или фото/GIF с подписью.")
         return
 
-    if not html_value:
-        # Media without caption: keep previous text if any.
-        html_value = (await store.get_stage(key)).text
-
-    if with_media:
-        content = await store.set_stage(
+    if mode == "add":
+        if not html_value:
+            html_value = ""
+        saved = await store.add_stage_message(
             key,
             html_value,
             media_type=media_type,
             media_file_id=media_file_id,
         )
+        await state.clear()
+        title, _default = default_texts.TEXT_KEYS[key]
+        await message.answer(f"✅ Добавлено в этап: {escape(title)}")
+        await answer_stage(message, saved)
+        await _show_stage_editor(message, store, key)
+        await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
+        return
+
+    # replace single message or whole apply_button
+    if key == "apply_button":
+        saved = await store.set_stage(key, html_value, clear_media=True)
     else:
-        content = await store.set_stage(key, html_value, clear_media=True)
+        if message_id is None:
+            await message.answer("Не выбрано сообщение для замены.")
+            return
+        if not html_value and media_file_id:
+            previous = await store.get_stage_message(int(message_id))
+            html_value = previous.text if previous else ""
+        saved = await store.replace_stage_message(
+            int(message_id),
+            html_value,
+            media_type=media_type,
+            media_file_id=media_file_id,
+            clear_media=not with_media,
+        )
+        if saved is None:
+            await message.answer("Сообщение не найдено.")
+            await state.clear()
+            return
 
     await state.clear()
     title, _default = default_texts.TEXT_KEYS[key]
-    await message.answer(
-        f"✅ Сохранено: {escape(title)}",
-        reply_markup=texts_menu_keyboard(),
-    )
-    await answer_stage(message, content)
+    await message.answer(f"✅ Сохранено: {escape(title)}")
+    if saved:
+        await answer_stage(message, saved)
+    await _show_stage_editor(message, store, key)
     await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
 
 
@@ -466,7 +640,6 @@ async def admin_edit_save_text(
         await message.answer("Недостаточно прав.")
         return
 
-    # If admin pressed a panel button while editing, cancel edit and open that section.
     plain = (message.text or "").strip()
     if plain in ADMIN_REPLY_BUTTONS:
         await state.clear()
@@ -479,13 +652,15 @@ async def admin_edit_save_text(
         elif plain == BTN_TEXTS:
             await _show_texts_menu(message)
         elif plain == BTN_PREVIEW:
-            welcome = await store.get_stage("welcome")
+            welcome = await store.list_stage_messages("welcome")
             button = html_to_plain(await store.get_text("apply_button"))
             await message.answer("👁 Так видят пользователи на /start:")
-            await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
+            await answer_stage_messages(
+                message, welcome, reply_markup=apply_keyboard(button)
+            )
         return
 
-    await _save_stage_from_message(message, state, store, with_media=False)
+    await _save_from_message(message, state, store, with_media=False)
 
 
 @router.message(AdminEdit.waiting_text, F.photo | F.animation | F.document)
@@ -498,7 +673,7 @@ async def admin_edit_save_media(
     if not await _ensure_admin(message.from_user, settings):
         await message.answer("Недостаточно прав.")
         return
-    await _save_stage_from_message(message, state, store, with_media=True)
+    await _save_from_message(message, state, store, with_media=True)
 
 
 @router.message(AdminEdit.waiting_text)

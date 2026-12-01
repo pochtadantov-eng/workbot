@@ -65,13 +65,32 @@ class ApplicationStore:
             if "media_file_id" not in text_cols:
                 await db.execute("ALTER TABLE bot_texts ADD COLUMN media_file_id TEXT")
 
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bot_stage_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    stage_key TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    value TEXT NOT NULL DEFAULT '',
+                    media_type TEXT,
+                    media_file_id TEXT
+                )
+                """
+            )
+            await db.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_stage_messages_key_pos
+                ON bot_stage_messages (stage_key, position)
+                """
+            )
+
             for key, (_title, value) in default_texts.TEXT_KEYS.items():
                 await db.execute(
                     "INSERT OR IGNORE INTO bot_texts (key, value) VALUES (?, ?)",
                     (key, value),
                 )
 
-            # Merge legacy intro back into the single application_form text.
+            # Merge legacy intro into application_form if still present.
             intro_row = await (
                 await db.execute(
                     "SELECT value FROM bot_texts WHERE key = 'application_form_intro'"
@@ -94,32 +113,223 @@ class ApplicationStore:
                 await db.execute(
                     "DELETE FROM bot_texts WHERE key = 'application_form_intro'"
                 )
+
+            # Migrate single bot_texts rows into ordered stage messages once.
+            for key, (_title, default_value) in default_texts.TEXT_KEYS.items():
+                existing = await (
+                    await db.execute(
+                        "SELECT COUNT(1) FROM bot_stage_messages WHERE stage_key = ?",
+                        (key,),
+                    )
+                ).fetchone()
+                if existing and int(existing[0]) > 0:
+                    continue
+                legacy = await (
+                    await db.execute(
+                        """
+                        SELECT value, media_type, media_file_id
+                        FROM bot_texts
+                        WHERE key = ?
+                        """,
+                        (key,),
+                    )
+                ).fetchone()
+                value = str(legacy[0]) if legacy and legacy[0] is not None else default_value
+                media_type = legacy[1] if legacy else None
+                media_file_id = legacy[2] if legacy else None
+                await db.execute(
+                    """
+                    INSERT INTO bot_stage_messages (
+                        stage_key, position, value, media_type, media_file_id
+                    ) VALUES (?, 0, ?, ?, ?)
+                    """,
+                    (key, value, media_type, media_file_id),
+                )
+
             await db.commit()
 
-    async def get_stage(self, key: str) -> StageContent:
+    async def list_stage_messages(self, key: str) -> list[StageContent]:
         async with aiosqlite.connect(self.path) as db:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 """
-                SELECT key, value, media_type, media_file_id
-                FROM bot_texts
-                WHERE key = ?
+                SELECT id, stage_key, position, value, media_type, media_file_id
+                FROM bot_stage_messages
+                WHERE stage_key = ?
+                ORDER BY position ASC, id ASC
                 """,
                 (key,),
             )
-            row = await cursor.fetchone()
-            if row:
-                return StageContent(
-                    key=str(row["key"]),
-                    text=str(row["value"] or ""),
-                    media_type=row["media_type"],
-                    media_file_id=row["media_file_id"],
-                )
+            rows = await cursor.fetchall()
+            if rows:
+                return [
+                    StageContent(
+                        key=str(row["stage_key"]),
+                        text=str(row["value"] or ""),
+                        media_type=row["media_type"],
+                        media_file_id=row["media_file_id"],
+                        message_id=int(row["id"]),
+                        position=int(row["position"]),
+                    )
+                    for row in rows
+                ]
+
         _title, fallback = default_texts.TEXT_KEYS.get(key, (key, key))
-        return StageContent(key=key, text=fallback)
+        return [StageContent(key=key, text=fallback, message_id=None, position=0)]
+
+    async def get_stage(self, key: str) -> StageContent:
+        messages = await self.list_stage_messages(key)
+        return messages[0]
 
     async def get_text(self, key: str) -> str:
         return (await self.get_stage(key)).text
+
+    async def get_stage_message(self, message_id: int) -> StageContent | None:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT id, stage_key, position, value, media_type, media_file_id
+                FROM bot_stage_messages
+                WHERE id = ?
+                """,
+                (message_id,),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            return StageContent(
+                key=str(row["stage_key"]),
+                text=str(row["value"] or ""),
+                media_type=row["media_type"],
+                media_file_id=row["media_file_id"],
+                message_id=int(row["id"]),
+                position=int(row["position"]),
+            )
+
+    async def _next_position(self, db: aiosqlite.Connection, key: str) -> int:
+        row = await (
+            await db.execute(
+                "SELECT COALESCE(MAX(position), -1) FROM bot_stage_messages WHERE stage_key = ?",
+                (key,),
+            )
+        ).fetchone()
+        return int(row[0]) + 1 if row else 0
+
+    async def _sync_legacy_text(self, db: aiosqlite.Connection, key: str) -> None:
+        cursor = await db.execute(
+            """
+            SELECT value, media_type, media_file_id
+            FROM bot_stage_messages
+            WHERE stage_key = ?
+            ORDER BY position ASC, id ASC
+            LIMIT 1
+            """,
+            (key,),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return
+        await db.execute(
+            """
+            INSERT INTO bot_texts (key, value, media_type, media_file_id)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                media_type = excluded.media_type,
+                media_file_id = excluded.media_file_id
+            """,
+            (key, row[0] or "", row[1], row[2]),
+        )
+
+    async def add_stage_message(
+        self,
+        key: str,
+        value: str,
+        *,
+        media_type: str | None = None,
+        media_file_id: str | None = None,
+    ) -> StageContent:
+        async with aiosqlite.connect(self.path) as db:
+            position = await self._next_position(db, key)
+            cursor = await db.execute(
+                """
+                INSERT INTO bot_stage_messages (
+                    stage_key, position, value, media_type, media_file_id
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (key, position, value, media_type, media_file_id),
+            )
+            await self._sync_legacy_text(db, key)
+            await db.commit()
+            message_id = int(cursor.lastrowid)
+        content = await self.get_stage_message(message_id)
+        assert content is not None
+        return content
+
+    async def replace_stage_message(
+        self,
+        message_id: int,
+        value: str,
+        *,
+        media_type: str | None = None,
+        media_file_id: str | None = None,
+        clear_media: bool = False,
+    ) -> StageContent | None:
+        current = await self.get_stage_message(message_id)
+        if current is None:
+            return None
+        if clear_media:
+            media_type = None
+            media_file_id = None
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """
+                UPDATE bot_stage_messages
+                SET value = ?, media_type = ?, media_file_id = ?
+                WHERE id = ?
+                """,
+                (value, media_type, media_file_id, message_id),
+            )
+            await self._sync_legacy_text(db, current.key)
+            await db.commit()
+        return await self.get_stage_message(message_id)
+
+    async def delete_stage_message(self, message_id: int) -> str | None:
+        current = await self.get_stage_message(message_id)
+        if current is None:
+            return None
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("DELETE FROM bot_stage_messages WHERE id = ?", (message_id,))
+            # Re-pack positions
+            cursor = await db.execute(
+                """
+                SELECT id FROM bot_stage_messages
+                WHERE stage_key = ?
+                ORDER BY position ASC, id ASC
+                """,
+                (current.key,),
+            )
+            rows = await cursor.fetchall()
+            for index, row in enumerate(rows):
+                await db.execute(
+                    "UPDATE bot_stage_messages SET position = ? WHERE id = ?",
+                    (index, row[0]),
+                )
+            # Ensure stage still has at least an empty placeholder for known keys.
+            if not rows and current.key in default_texts.TEXT_KEYS:
+                _title, fallback = default_texts.TEXT_KEYS[current.key]
+                await db.execute(
+                    """
+                    INSERT INTO bot_stage_messages (
+                        stage_key, position, value, media_type, media_file_id
+                    ) VALUES (?, 0, ?, NULL, NULL)
+                    """,
+                    (current.key, fallback),
+                )
+            await self._sync_legacy_text(db, current.key)
+            await db.commit()
+        return current.key
 
     async def set_stage(
         self,
@@ -130,26 +340,31 @@ class ApplicationStore:
         media_file_id: str | None = None,
         clear_media: bool = False,
     ) -> StageContent:
+        """Replace the whole stage with a single message (used for button text)."""
+        if clear_media:
+            media_type = None
+            media_file_id = None
         async with aiosqlite.connect(self.path) as db:
-            if clear_media:
-                media_type = None
-                media_file_id = None
             await db.execute(
+                "DELETE FROM bot_stage_messages WHERE stage_key = ?",
+                (key,),
+            )
+            cursor = await db.execute(
                 """
-                INSERT INTO bot_texts (key, value, media_type, media_file_id)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
-                    value = excluded.value,
-                    media_type = excluded.media_type,
-                    media_file_id = excluded.media_file_id
+                INSERT INTO bot_stage_messages (
+                    stage_key, position, value, media_type, media_file_id
+                ) VALUES (?, 0, ?, ?, ?)
                 """,
                 (key, value, media_type, media_file_id),
             )
+            await self._sync_legacy_text(db, key)
             await db.commit()
-        return await self.get_stage(key)
+            message_id = int(cursor.lastrowid)
+        content = await self.get_stage_message(message_id)
+        assert content is not None
+        return content
 
     async def set_text(self, key: str, value: str) -> None:
-        # Text-only save clears previously attached media.
         await self.set_stage(key, value, clear_media=True)
 
     async def has_application(self, user_id: int) -> bool:

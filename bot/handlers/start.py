@@ -5,9 +5,9 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import texts as default_texts
 from bot.config import Settings
-from bot.content_format import answer_stage, html_to_plain
+from bot.content_format import answer_stage_messages, html_to_plain
 from bot.db import ApplicationStore
-from bot.form_message import build_application_form_message
+from bot.form_message import build_application_form_messages
 from bot.keyboards import admin_reply_keyboard, apply_keyboard
 from bot.states import ApplicationForm
 
@@ -25,9 +25,13 @@ async def cmd_start(
     user = message.from_user
 
     if user and settings.is_admin(user.id, user.username):
-        welcome = await store.get_stage("welcome")
+        welcome_messages = await store.list_stage_messages("welcome")
         button = html_to_plain(await store.get_text("apply_button"))
-        await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
+        await answer_stage_messages(
+            message,
+            welcome_messages,
+            reply_markup=apply_keyboard(button),
+        )
         pending = await store.list_applications(status="pending")
         await message.answer(
             "🛠 Ты в режиме админа.\n"
@@ -39,12 +43,18 @@ async def cmd_start(
         return
 
     if user and await store.has_application(user.id):
-        await answer_stage(message, await store.get_stage("already_submitted"))
+        await answer_stage_messages(
+            message, await store.list_stage_messages("already_submitted")
+        )
         return
 
-    welcome = await store.get_stage("welcome")
+    welcome_messages = await store.list_stage_messages("welcome")
     button = html_to_plain(await store.get_text("apply_button"))
-    await answer_stage(message, welcome, reply_markup=apply_keyboard(button))
+    await answer_stage_messages(
+        message,
+        welcome_messages,
+        reply_markup=apply_keyboard(button),
+    )
 
 
 @router.message(Command("cancel"))
@@ -68,13 +78,13 @@ async def on_apply(
     ):
         await callback.answer()
         if callback.message:
-            await answer_stage(
-                callback.message, await store.get_stage("already_submitted")
+            await answer_stage_messages(
+                callback.message, await store.list_stage_messages("already_submitted")
             )
         return
 
     await state.set_state(ApplicationForm.waiting_answers)
     await callback.answer()
     if callback.message:
-        form_message = await build_application_form_message(store)
-        await answer_stage(callback.message, form_message)
+        form_messages = await build_application_form_messages(store)
+        await answer_stage_messages(callback.message, form_messages)

@@ -3,19 +3,17 @@ from pathlib import Path
 import pytest
 
 from bot.db import ApplicationStore
-from bot.form_message import build_application_form_message
+from bot.form_message import build_application_form_messages
 
 
 @pytest.mark.asyncio
-async def test_form_message_uses_application_form_only(tmp_path: Path) -> None:
+async def test_form_messages_supports_multiple(tmp_path: Path) -> None:
     store = ApplicationStore(tmp_path / "apps.db")
     await store.connect()
-    await store.set_stage(
-        "application_form",
-        "Заполните анкету ниже 👇\n\n1) Возраст\n2) Время",
-    )
+    await store.set_stage("application_form", "Первое")
+    await store.add_stage_message("application_form", "Второе")
 
-    content = await build_application_form_message(store)
-    assert content.key == "application_form"
-    assert "Заполните анкету ниже" in content.text
-    assert "1) Возраст" in content.text
+    messages = await build_application_form_messages(store)
+    assert len(messages) == 2
+    assert messages[0].text == "Первое"
+    assert messages[1].text == "Второе"
