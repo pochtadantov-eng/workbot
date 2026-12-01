@@ -8,6 +8,7 @@ from bot.content_format import answer_stage
 from bot.db import ApplicationStore
 from bot.keyboards import application_action_keyboard
 from bot.states import ApplicationForm
+from bot.validation import has_complete_answers
 
 router = Router(name="application")
 
@@ -31,6 +32,10 @@ async def on_answers(
     answers = (message.text or "").strip()
     if not answers:
         await message.answer(default_texts.NEED_TEXT)
+        return
+
+    if not has_complete_answers(answers):
+        await message.answer(default_texts.INCOMPLETE_ANSWERS)
         return
 
     user = message.from_user
