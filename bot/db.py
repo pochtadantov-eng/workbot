@@ -70,6 +70,45 @@ class ApplicationStore:
                     "INSERT OR IGNORE INTO bot_texts (key, value) VALUES (?, ?)",
                     (key, value),
                 )
+
+            # One-time split: old combined application_form -> intro + form.
+            cursor = await db.execute(
+                "SELECT value FROM bot_texts WHERE key = 'application_form'"
+            )
+            row = await cursor.fetchone()
+            intro_row = await (
+                await db.execute(
+                    "SELECT value FROM bot_texts WHERE key = 'application_form_intro'"
+                )
+            ).fetchone()
+            if row and row[0]:
+                current = str(row[0])
+                marker = "1) Возраст"
+                if marker in current and current.strip().startswith(
+                    ("заполни", "Заполни", "Запомните", "запомните", "Заполните")
+                ):
+                    before, _, after = current.partition(marker)
+                    intro = before.strip().rstrip(":").strip() or default_texts.APPLICATION_FORM_INTRO
+                    form = (marker + after).strip()
+                    await db.execute(
+                        """
+                        INSERT INTO bot_texts (key, value) VALUES (?, ?)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                        """,
+                        ("application_form_intro", intro),
+                    )
+                    await db.execute(
+                        "UPDATE bot_texts SET value = ? WHERE key = 'application_form'",
+                        (form,),
+                    )
+                elif intro_row is None:
+                    await db.execute(
+                        "INSERT OR IGNORE INTO bot_texts (key, value) VALUES (?, ?)",
+                        (
+                            "application_form_intro",
+                            default_texts.APPLICATION_FORM_INTRO,
+                        ),
+                    )
             await db.commit()
 
     async def get_stage(self, key: str) -> StageContent:

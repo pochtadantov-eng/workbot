@@ -30,6 +30,8 @@ async def on_source(message: Message, state: FSMContext, store: ApplicationStore
 
     await state.update_data(source=source)
     await state.set_state(ApplicationForm.waiting_answers)
+    # First intro ("заполните анкету ниже"), then the form itself.
+    await answer_stage(message, await store.get_stage("application_form_intro"))
     await answer_stage(message, await store.get_stage("application_form"))
 
 
