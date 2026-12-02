@@ -16,9 +16,22 @@ from bot.states import ApplicationForm
 router = Router(name="start")
 
 
-async def _show_recruit_welcome(message: Message, store: ApplicationStore) -> None:
+async def _show_recruit_welcome(
+    message: Message,
+    store: ApplicationStore,
+    *,
+    clear_reply_keyboard: bool = False,
+) -> None:
     welcome_messages = await store.list_stage_messages("welcome")
     button = html_to_plain(await store.get_text("apply_button"))
+    # Attach apply button to the last welcome message.
+    # If we also need to clear an old reply keyboard, send it on the first
+    # text response via a real non-empty message (Telegram rejects " ").
+    if clear_reply_keyboard:
+        await message.answer(
+            "♻️ Начинаем заново.",
+            reply_markup=remove_reply_keyboard(),
+        )
     await answer_stage_messages(
         message,
         welcome_messages,
@@ -59,8 +72,9 @@ async def cmd_start(
         return
 
     # Rejected users can start over from the beginning.
+    was_rejected = False
     if user:
-        await store.clear_rejected_application(user.id)
+        was_rejected = await store.clear_rejected_application(user.id)
 
     if user and await store.has_pending_application(user.id):
         await answer_stage_messages(
@@ -68,8 +82,11 @@ async def cmd_start(
         )
         return
 
-    await message.answer(" ", reply_markup=remove_reply_keyboard())
-    await _show_recruit_welcome(message, store)
+    await _show_recruit_welcome(
+        message,
+        store,
+        clear_reply_keyboard=was_rejected,
+    )
 
 
 @router.message(Command("cancel"))
