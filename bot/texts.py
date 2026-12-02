@@ -1,6 +1,6 @@
 """Default copy for each bot stage. Admins can override these in the database."""
 
-from bot.member_texts import MENU_TEXT_KEYS
+from bot.member_texts import BUTTON_TEXT_KEYS, MENU_TEXT_KEYS
 
 WELCOME = (
     "📈 ОТКРЫТ НАБОР В КОМАНДУ «GREEN PROJECT»\n"
@@ -77,7 +77,7 @@ INCOMPLETE_ANSWERS = (
 
 TEXT_KEYS: dict[str, tuple[str, str]] = {
     "welcome": ("Приветствие /start", WELCOME),
-    "apply_button": ("Текст кнопки «подать заявку»", APPLY_BUTTON),
+    "apply_button": ("Кнопка: подать заявку", APPLY_BUTTON),
     "application_form": ("Анкета", APPLICATION_FORM),
     "application_success": ("После отправки заявки", APPLICATION_SUCCESS),
     "already_submitted": ("Повторный /start", ALREADY_SUBMITTED),
@@ -85,3 +85,11 @@ TEXT_KEYS: dict[str, tuple[str, str]] = {
     "rejected": ("Сообщение при отклонении", REJECTED),
 }
 TEXT_KEYS.update(MENU_TEXT_KEYS)
+TEXT_KEYS.update(BUTTON_TEXT_KEYS)
+
+# Stages that are single-line button labels (no media / multi-message).
+BUTTON_KEYS: frozenset[str] = frozenset({"apply_button", *BUTTON_TEXT_KEYS})
+
+
+def is_button_key(key: str) -> bool:
+    return key in BUTTON_KEYS

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from bot.db import ApplicationStore
-from bot.member_menu import render_profile_text, share_profile_url
+from bot.member_menu import member_reply_keyboard, render_profile_text, share_profile_url
 from bot.member_texts import PROFILE_TEMPLATE
 
 
@@ -37,3 +37,14 @@ async def test_default_links_exist(tmp_path: Path) -> None:
     assert (await store.get_link("channel")).startswith("http")
     await store.set_link("channel", "https://t.me/example_channel")
     assert await store.get_link("channel") == "https://t.me/example_channel"
+
+
+@pytest.mark.asyncio
+async def test_member_keyboard_uses_editable_labels(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+    await store.set_text("btn_profile", "💚 Мой профиль")
+    keyboard = await member_reply_keyboard(store)
+    labels = [btn.text for row in keyboard.keyboard for btn in row]
+    assert "💚 Мой профиль" in labels
+    assert "📂 Направления" in labels

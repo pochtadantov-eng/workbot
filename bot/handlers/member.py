@@ -5,23 +5,16 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.config import Settings
-from bot.content_format import answer_stage_messages
+from bot.content_format import answer_stage_messages, html_to_plain
 from bot.db import ApplicationStore
+from bot.filters import ButtonText
 from bot.member_menu import (
-    back_keyboard,
     directions_keyboard,
     help_keyboard,
     member_reply_keyboard,
     profile_keyboard,
     profile_stage_messages,
     share_profile_url,
-)
-from bot.member_texts import (
-    BTN_CHANNEL,
-    BTN_DIRECTIONS,
-    BTN_GROUP,
-    BTN_HELP,
-    BTN_PROFILE,
 )
 
 router = Router(name="member")
@@ -38,7 +31,7 @@ async def show_main_menu(message: Message, store: ApplicationStore) -> None:
     await answer_stage_messages(
         message,
         await store.list_stage_messages("main_menu"),
-        reply_markup=member_reply_keyboard(),
+        reply_markup=await member_reply_keyboard(store),
     )
 
 
@@ -58,7 +51,7 @@ async def _require_member(
     return True
 
 
-@router.message(F.text == BTN_PROFILE)
+@router.message(ButtonText("btn_profile"))
 async def open_profile(
     message: Message,
     state: FSMContext,
@@ -83,11 +76,13 @@ async def open_profile(
     await answer_stage_messages(
         message,
         await profile_stage_messages(store, member, username),
-        reply_markup=profile_keyboard(share_profile_url(ref_link, member.nickname)),
+        reply_markup=await profile_keyboard(
+            store, share_profile_url(ref_link, member.nickname)
+        ),
     )
 
 
-@router.message(F.text == BTN_DIRECTIONS)
+@router.message(ButtonText("btn_directions"))
 async def open_directions(
     message: Message,
     state: FSMContext,
@@ -104,7 +99,7 @@ async def open_directions(
     )
 
 
-@router.message(F.text == BTN_HELP)
+@router.message(ButtonText("btn_help"))
 async def open_help(
     message: Message,
     state: FSMContext,
@@ -121,16 +116,19 @@ async def open_help(
     )
 
 
-def _link_keyboard(open_text: str, url: str) -> InlineKeyboardMarkup:
+async def _link_keyboard(
+    store: ApplicationStore, open_text: str, url: str
+) -> InlineKeyboardMarkup:
+    back = html_to_plain(await store.get_text("btn_back")).strip() or "⬅️ Назад"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=open_text, url=url)],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="member:menu")],
+            [InlineKeyboardButton(text=back, callback_data="member:menu")],
         ]
     )
 
 
-@router.message(F.text == BTN_CHANNEL)
+@router.message(ButtonText("btn_channel"))
 async def open_channel(
     message: Message,
     store: ApplicationStore,
@@ -139,13 +137,16 @@ async def open_channel(
     if not await _require_member(message, store, settings):
         return
     url = await store.get_link("channel")
+    open_text = html_to_plain(await store.get_text("btn_open_channel")).strip()
     await message.answer(
         "📢 Канал команды:",
-        reply_markup=_link_keyboard("Перейти в канал", url),
+        reply_markup=await _link_keyboard(
+            store, open_text or "Перейти в канал", url
+        ),
     )
 
 
-@router.message(F.text == BTN_GROUP)
+@router.message(ButtonText("btn_group"))
 async def open_group(
     message: Message,
     store: ApplicationStore,
@@ -154,9 +155,12 @@ async def open_group(
     if not await _require_member(message, store, settings):
         return
     url = await store.get_link("group")
+    open_text = html_to_plain(await store.get_text("btn_open_group")).strip()
     await message.answer(
         "👥 Группа команды:",
-        reply_markup=_link_keyboard("Перейти в группу", url),
+        reply_markup=await _link_keyboard(
+            store, open_text or "Перейти в группу", url
+        ),
     )
 
 

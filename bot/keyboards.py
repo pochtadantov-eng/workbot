@@ -114,6 +114,8 @@ def cancel_edit_keyboard(back_callback: str = "admin:texts") -> InlineKeyboardMa
 
 
 def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
+    from bot.texts import is_button_key
+
     rows: list[list[InlineKeyboardButton]] = []
     for index, item in enumerate(messages, start=1):
         mark = "🖼" if getattr(item, "has_media", False) else "💬"
@@ -133,15 +135,15 @@ def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
                 )
             ]
         )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="➕ Добавить сообщение",
-                callback_data=f"admin:add:{key}",
-            )
-        ]
-    )
-    if key != "apply_button":
+    if not is_button_key(key):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="➕ Добавить сообщение",
+                    callback_data=f"admin:add:{key}",
+                )
+            ]
+        )
         rows.append(
             [
                 InlineKeyboardButton(
