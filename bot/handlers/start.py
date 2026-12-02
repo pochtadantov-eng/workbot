@@ -9,11 +9,21 @@ from bot.content_format import answer_stage_messages, html_to_plain
 from bot.db import ApplicationStore
 from bot.form_message import build_application_form_messages
 from bot.handlers.member import show_main_menu
-from bot.keyboards import admin_reply_keyboard, apply_keyboard
+from bot.keyboards import admin_reply_keyboard, apply_keyboard, remove_reply_keyboard
 from bot.member_menu import nickname_from_application
 from bot.states import ApplicationForm
 
 router = Router(name="start")
+
+
+async def _show_recruit_welcome(message: Message, store: ApplicationStore) -> None:
+    welcome_messages = await store.list_stage_messages("welcome")
+    button = html_to_plain(await store.get_text("apply_button"))
+    await answer_stage_messages(
+        message,
+        welcome_messages,
+        reply_markup=apply_keyboard(button),
+    )
 
 
 @router.message(CommandStart())
@@ -27,13 +37,7 @@ async def cmd_start(
     user = message.from_user
 
     if user and settings.is_admin(user.id, user.username):
-        welcome_messages = await store.list_stage_messages("welcome")
-        button = html_to_plain(await store.get_text("apply_button"))
-        await answer_stage_messages(
-            message,
-            welcome_messages,
-            reply_markup=apply_keyboard(button),
-        )
+        await _show_recruit_welcome(message, store)
         pending = await store.list_applications(status="pending")
         await message.answer(
             "🛠 Ты в режиме админа.\n"
@@ -54,19 +58,18 @@ async def cmd_start(
         await show_main_menu(message, store)
         return
 
-    if user and await store.has_application(user.id):
+    # Rejected users can start over from the beginning.
+    if user:
+        await store.clear_rejected_application(user.id)
+
+    if user and await store.has_pending_application(user.id):
         await answer_stage_messages(
             message, await store.list_stage_messages("already_submitted")
         )
         return
 
-    welcome_messages = await store.list_stage_messages("welcome")
-    button = html_to_plain(await store.get_text("apply_button"))
-    await answer_stage_messages(
-        message,
-        welcome_messages,
-        reply_markup=apply_keyboard(button),
-    )
+    await message.answer(" ", reply_markup=remove_reply_keyboard())
+    await _show_recruit_welcome(message, store)
 
 
 @router.message(Command("cancel"))
@@ -89,10 +92,13 @@ async def on_apply(
             await show_main_menu(callback.message, store)
         return
 
+    if user:
+        await store.clear_rejected_application(user.id)
+
     if (
         user
         and not settings.is_admin(user.id, user.username)
-        and await store.has_application(user.id)
+        and await store.has_pending_application(user.id)
     ):
         await callback.answer()
         if callback.message:

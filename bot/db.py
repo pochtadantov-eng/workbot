@@ -441,6 +441,27 @@ class ApplicationStore:
             row = await cursor.fetchone()
             return row is not None
 
+    async def has_pending_application(self, user_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """
+                SELECT 1 FROM applications
+                WHERE user_id = ? AND status = 'pending'
+                LIMIT 1
+                """,
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+            return row is not None
+
+    async def clear_rejected_application(self, user_id: int) -> bool:
+        """Remove a rejected application so the user can apply again."""
+        app = await self.get_application(user_id)
+        if app is None or app.status != "rejected":
+            return False
+        await self.delete_application(user_id)
+        return True
+
     async def save_application(
         self,
         *,

@@ -43,7 +43,7 @@ async def on_answers(
         await message.answer(default_texts.NEED_TEXT)
         return
 
-    if await store.has_application(user.id) and not settings.is_admin(
+    if await store.has_pending_application(user.id) and not settings.is_admin(
         user.id, user.username
     ):
         await state.clear()
@@ -52,7 +52,7 @@ async def on_answers(
         )
         return
 
-    # Allow admin re-submit for testing: replace old row.
+    # Replace previous rejected/test application if present.
     if await store.has_application(user.id):
         await store.delete_application(user.id)
 
