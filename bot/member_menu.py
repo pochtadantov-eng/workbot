@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.content_format import StageContent, html_to_plain
 from bot.db import ApplicationStore, Member
@@ -13,29 +13,39 @@ async def _button_label(store: ApplicationStore, key: str) -> str:
     return html_to_plain(await store.get_text(key)).strip() or key
 
 
-async def member_reply_keyboard(store: ApplicationStore) -> ReplyKeyboardMarkup:
+async def member_menu_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
+    """Inline buttons under the main-menu message (not a bottom reply keyboard)."""
     profile = await _button_label(store, "btn_profile")
     directions = await _button_label(store, "btn_directions")
     help_btn = await _button_label(store, "btn_help")
     channel = await _button_label(store, "btn_channel")
     group = await _button_label(store, "btn_group")
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=profile), KeyboardButton(text=directions)],
-            [KeyboardButton(text=help_btn)],
-            [KeyboardButton(text=channel), KeyboardButton(text=group)],
-        ],
-        resize_keyboard=True,
-        is_persistent=True,
-        input_field_placeholder="Главное меню GREEN PROJECT",
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=profile[:64], callback_data="member:profile"),
+                InlineKeyboardButton(
+                    text=directions[:64], callback_data="member:directions"
+                ),
+            ],
+            [InlineKeyboardButton(text=help_btn[:64], callback_data="member:help")],
+            [
+                InlineKeyboardButton(text=channel[:64], callback_data="member:channel"),
+                InlineKeyboardButton(text=group[:64], callback_data="member:group"),
+            ],
+        ]
     )
+
+
+# Backwards-compatible alias used by older imports/tests.
+member_reply_keyboard = member_menu_keyboard
 
 
 async def back_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
     back = await _button_label(store, "btn_back")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=back, callback_data="member:menu")]
+            [InlineKeyboardButton(text=back[:64], callback_data="member:menu")]
         ]
     )
 
@@ -47,8 +57,8 @@ async def profile_keyboard(
     back = await _button_label(store, "btn_back")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=share, url=share_url)],
-            [InlineKeyboardButton(text=back, callback_data="member:menu")],
+            [InlineKeyboardButton(text=share[:64], url=share_url)],
+            [InlineKeyboardButton(text=back[:64], callback_data="member:menu")],
         ]
     )
 
@@ -60,7 +70,7 @@ async def directions_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
         url = await store.get_link(f"dir_{key}")
         rows.append([InlineKeyboardButton(text=title[:64], url=url)])
     back = await _button_label(store, "btn_back")
-    rows.append([InlineKeyboardButton(text=back, callback_data="member:menu")])
+    rows.append([InlineKeyboardButton(text=back[:64], callback_data="member:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -71,7 +81,7 @@ async def help_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
         url = await store.get_link(f"contact_{key}")
         rows.append([InlineKeyboardButton(text=title[:64], url=url)])
     back = await _button_label(store, "btn_back")
-    rows.append([InlineKeyboardButton(text=back, callback_data="member:menu")])
+    rows.append([InlineKeyboardButton(text=back[:64], callback_data="member:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

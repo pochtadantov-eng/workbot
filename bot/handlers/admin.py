@@ -18,11 +18,12 @@ from bot.content_format import (
     send_stage_messages,
 )
 from bot.db import Application, ApplicationStore
-from bot.member_menu import member_reply_keyboard, nickname_from_application
+from bot.member_menu import member_menu_keyboard, nickname_from_application
 from bot.texts import is_button_key
 from bot.keyboards import (
     BTN_ADMIN_PANEL,
     BTN_ALL,
+    BTN_HIDE_ADMIN,
     BTN_PENDING,
     BTN_PREVIEW,
     BTN_TEXTS,
@@ -32,6 +33,7 @@ from bot.keyboards import (
     applications_list_keyboard,
     apply_keyboard,
     cancel_edit_keyboard,
+    remove_reply_keyboard,
     stage_message_actions_keyboard,
     stage_messages_keyboard,
     texts_menu_keyboard,
@@ -46,6 +48,7 @@ ADMIN_REPLY_BUTTONS = {
     BTN_ALL,
     BTN_TEXTS,
     BTN_PREVIEW,
+    BTN_HIDE_ADMIN,
 }
 
 
@@ -73,6 +76,31 @@ async def _ensure_admin(event_user, settings: Settings) -> bool:
     return settings.is_admin(event_user.id, event_user.username)
 
 
+async def _dispatch_admin_reply_button(
+    message: Message, store: ApplicationStore, plain: str
+) -> None:
+    if plain == BTN_ADMIN_PANEL:
+        await _show_admin_home(message, store)
+    elif plain == BTN_PENDING:
+        await _show_apps_list(message, store, only_pending=True)
+    elif plain == BTN_ALL:
+        await _show_apps_list(message, store, only_pending=False)
+    elif plain == BTN_TEXTS:
+        await _show_texts_menu(message)
+    elif plain == BTN_PREVIEW:
+        welcome = await store.list_stage_messages("welcome")
+        button = html_to_plain(await store.get_text("apply_button"))
+        await message.answer("👁 Так видят пользователи на /start:")
+        await answer_stage_messages(
+            message, welcome, reply_markup=apply_keyboard(button)
+        )
+    elif plain == BTN_HIDE_ADMIN:
+        await message.answer(
+            "🙈 Панель скрыта.\nВернуть: /admin",
+            reply_markup=remove_reply_keyboard(),
+        )
+
+
 async def _show_admin_home(target: Message, store: ApplicationStore) -> None:
     pending = await store.list_applications(status="pending")
     text = (
@@ -80,11 +108,14 @@ async def _show_admin_home(target: Message, store: ApplicationStore) -> None:
         "\n"
         f"Ожидают решения: {len(pending)}\n"
         "\n"
-        "Кнопки внизу экрана — только у тебя.\n"
+        "Кнопки внизу — только у тебя.\n"
+        "Можно свернуть иконкой клавиатуры или «🙈 Скрыть панель».\n"
+        "Вернуть: /admin\n"
+        "\n"
         "Выберите раздел:"
     )
     await target.answer(text, reply_markup=admin_menu_keyboard(len(pending)))
-    await target.answer("👇 Панель всегда здесь:", reply_markup=admin_reply_keyboard())
+    await target.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
 
 
 async def _show_apps_list(message: Message, store: ApplicationStore, *, only_pending: bool) -> None:
@@ -162,6 +193,22 @@ async def reply_admin_panel(
         return
     await state.clear()
     await _show_admin_home(message, store)
+
+
+@router.message(F.text == BTN_HIDE_ADMIN)
+async def reply_hide_admin(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    await message.answer(
+        "🙈 Панель скрыта.\n"
+        "Вернуть: /admin",
+        reply_markup=remove_reply_keyboard(),
+    )
 
 
 @router.message(F.text == BTN_PENDING)
@@ -325,7 +372,7 @@ async def admin_accept(
                 callback.bot,
                 user_id,
                 await store.list_stage_messages("main_menu"),
-                reply_markup=await member_reply_keyboard(store),
+                reply_markup=await member_menu_keyboard(store),
             )
         except Exception:
             pass
@@ -572,21 +619,7 @@ async def admin_delay_save(
     plain = (message.text or "").strip()
     if plain in ADMIN_REPLY_BUTTONS:
         await state.clear()
-        if plain == BTN_ADMIN_PANEL:
-            await _show_admin_home(message, store)
-        elif plain == BTN_PENDING:
-            await _show_apps_list(message, store, only_pending=True)
-        elif plain == BTN_ALL:
-            await _show_apps_list(message, store, only_pending=False)
-        elif plain == BTN_TEXTS:
-            await _show_texts_menu(message)
-        elif plain == BTN_PREVIEW:
-            welcome = await store.list_stage_messages("welcome")
-            button = html_to_plain(await store.get_text("apply_button"))
-            await message.answer("👁 Так видят пользователи на /start:")
-            await answer_stage_messages(
-                message, welcome, reply_markup=apply_keyboard(button)
-            )
+        await _dispatch_admin_reply_button(message, store, plain)
         return
 
     if not plain.isdigit():
@@ -779,7 +812,7 @@ async def _save_from_message(
     title, _default = default_texts.TEXT_KEYS[key]
     note = ""
     if is_button_key(key) and key.startswith("btn_"):
-        note = "\nЧтобы увидеть новые кнопки меню, участнику нужно нажать /start."
+        note = "\nНовые подписи кнопок появятся в следующем меню участника."
     await message.answer(f"✅ Сохранено: {escape(title)}{note}")
     if saved:
         await answer_stage(message, saved)
@@ -801,21 +834,7 @@ async def admin_edit_save_text(
     plain = (message.text or "").strip()
     if plain in ADMIN_REPLY_BUTTONS:
         await state.clear()
-        if plain == BTN_ADMIN_PANEL:
-            await _show_admin_home(message, store)
-        elif plain == BTN_PENDING:
-            await _show_apps_list(message, store, only_pending=True)
-        elif plain == BTN_ALL:
-            await _show_apps_list(message, store, only_pending=False)
-        elif plain == BTN_TEXTS:
-            await _show_texts_menu(message)
-        elif plain == BTN_PREVIEW:
-            welcome = await store.list_stage_messages("welcome")
-            button = html_to_plain(await store.get_text("apply_button"))
-            await message.answer("👁 Так видят пользователи на /start:")
-            await answer_stage_messages(
-                message, welcome, reply_markup=apply_keyboard(button)
-            )
+        await _dispatch_admin_reply_button(message, store, plain)
         return
 
     await _save_from_message(message, state, store, with_media=False)

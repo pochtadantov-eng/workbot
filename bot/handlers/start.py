@@ -56,7 +56,9 @@ async def cmd_start(
             "🛠 Ты в режиме админа.\n"
             f"Заявок в ожидании: {len(pending)}\n"
             "\n"
-            "Внизу экрана твои кнопки панели.",
+            "Кнопки панели внизу. Можно свернуть иконкой клавиатуры "
+            "или кнопкой «🙈 Скрыть панель».\n"
+            "Вернуть панель: /admin",
             reply_markup=admin_reply_keyboard(),
         )
         return
@@ -68,7 +70,7 @@ async def cmd_start(
             app.username if app else user.username,
         )
         await store.ensure_member(user_id=user.id, nickname=nickname)
-        await show_main_menu(message, store)
+        await show_main_menu(message, store, clear_reply_keyboard=True)
         return
 
     # Rejected users can start over from the beginning.

@@ -9,12 +9,13 @@ from aiogram.types import (
 from bot import texts as default_texts
 from bot.db import Application
 
-# Persistent reply-keyboard labels for admins (shown under the chat input).
+# Reply-keyboard labels for admins (shown under the chat input; can be hidden).
 BTN_ADMIN_PANEL = "🛠 Админ панель"
 BTN_PENDING = "📥 Заявки"
 BTN_ALL = "📋 Все заявки"
 BTN_TEXTS = "📝 Тексты"
 BTN_PREVIEW = "👁 Превью /start"
+BTN_HIDE_ADMIN = "🙈 Скрыть панель"
 
 
 def apply_keyboard(button_text: str | None = None) -> InlineKeyboardMarkup:
@@ -32,9 +33,12 @@ def admin_reply_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(text=BTN_ADMIN_PANEL)],
             [KeyboardButton(text=BTN_PENDING), KeyboardButton(text=BTN_ALL)],
             [KeyboardButton(text=BTN_TEXTS), KeyboardButton(text=BTN_PREVIEW)],
+            [KeyboardButton(text=BTN_HIDE_ADMIN)],
         ],
         resize_keyboard=True,
-        is_persistent=True,
+        # Not persistent: Telegram lets you swipe/collapse the keyboard.
+        is_persistent=False,
+        one_time_keyboard=False,
         input_field_placeholder="Админ-панель GREEN PROJECT",
     )
 
