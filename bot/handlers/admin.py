@@ -18,6 +18,7 @@ from bot.content_format import (
     send_stage_messages,
 )
 from bot.db import Application, ApplicationStore
+from bot.member_menu import member_reply_keyboard, nickname_from_application
 from bot.keyboards import (
     BTN_ADMIN_PANEL,
     BTN_ALL,
@@ -296,11 +297,19 @@ async def admin_accept(
     app = await store.set_status(user_id, "accepted")
     await callback.answer("Принято")
     if app and callback.bot:
+        nickname = nickname_from_application(app.full_name, app.username)
         try:
+            await store.ensure_member(user_id=user_id, nickname=nickname)
             await send_stage_messages(
                 callback.bot,
                 user_id,
                 await store.list_stage_messages("accepted"),
+            )
+            await send_stage_messages(
+                callback.bot,
+                user_id,
+                await store.list_stage_messages("main_menu"),
+                reply_markup=member_reply_keyboard(),
             )
         except Exception:
             pass

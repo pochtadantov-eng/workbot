@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+import string
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +10,7 @@ import aiosqlite
 
 from bot import texts as default_texts
 from bot.content_format import StageContent
+from bot.member_texts import DEFAULT_LINKS
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +22,16 @@ class Application:
     answers: str
     status: str
     created_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class Member:
+    user_id: int
+    nickname: str
+    joined_at: str
+    earned: float
+    percent: float
+    ref_code: str
 
 
 class ApplicationStore:
@@ -94,6 +107,32 @@ class ApplicationStore:
                 ON bot_stage_messages (stage_key, position)
                 """
             )
+
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS members (
+                    user_id INTEGER PRIMARY KEY,
+                    nickname TEXT NOT NULL,
+                    joined_at TEXT NOT NULL,
+                    earned REAL NOT NULL DEFAULT 0,
+                    percent REAL NOT NULL DEFAULT 70,
+                    ref_code TEXT NOT NULL UNIQUE
+                )
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bot_links (
+                    key TEXT PRIMARY KEY,
+                    url TEXT NOT NULL
+                )
+                """
+            )
+            for link_key, link_url in DEFAULT_LINKS.items():
+                await db.execute(
+                    "INSERT OR IGNORE INTO bot_links (key, url) VALUES (?, ?)",
+                    (link_key, link_url),
+                )
 
             for key, (_title, value) in default_texts.TEXT_KEYS.items():
                 await db.execute(
@@ -486,4 +525,92 @@ class ApplicationStore:
     async def delete_application(self, user_id: int) -> None:
         async with aiosqlite.connect(self.path) as db:
             await db.execute("DELETE FROM applications WHERE user_id = ?", (user_id,))
+            await db.commit()
+
+    @staticmethod
+    def _make_ref_code() -> str:
+        alphabet = string.ascii_letters + string.digits
+        return "ref_" + "".join(secrets.choice(alphabet) for _ in range(16))
+
+    async def ensure_member(
+        self,
+        *,
+        user_id: int,
+        nickname: str,
+        percent: float = 70.0,
+    ) -> Member:
+        existing = await self.get_member(user_id)
+        if existing is not None:
+            return existing
+
+        joined_at = datetime.now(timezone.utc).strftime("%d.%m.%Y")
+        ref_code = self._make_ref_code()
+        async with aiosqlite.connect(self.path) as db:
+            for _ in range(5):
+                try:
+                    await db.execute(
+                        """
+                        INSERT INTO members (
+                            user_id, nickname, joined_at, earned, percent, ref_code
+                        ) VALUES (?, ?, ?, 0, ?, ?)
+                        """,
+                        (user_id, nickname, joined_at, percent, ref_code),
+                    )
+                    await db.commit()
+                    break
+                except aiosqlite.IntegrityError:
+                    ref_code = self._make_ref_code()
+            else:
+                raise RuntimeError("Could not allocate referral code")
+        member = await self.get_member(user_id)
+        assert member is not None
+        return member
+
+    async def get_member(self, user_id: int) -> Member | None:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT user_id, nickname, joined_at, earned, percent, ref_code
+                FROM members
+                WHERE user_id = ?
+                """,
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            return Member(
+                user_id=int(row["user_id"]),
+                nickname=str(row["nickname"]),
+                joined_at=str(row["joined_at"]),
+                earned=float(row["earned"]),
+                percent=float(row["percent"]),
+                ref_code=str(row["ref_code"]),
+            )
+
+    async def is_accepted_member(self, user_id: int) -> bool:
+        app = await self.get_application(user_id)
+        return app is not None and app.status == "accepted"
+
+    async def get_link(self, key: str) -> str:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT url FROM bot_links WHERE key = ?",
+                (key,),
+            )
+            row = await cursor.fetchone()
+            if row and row[0]:
+                return str(row[0])
+        return DEFAULT_LINKS.get(key, "https://t.me/")
+
+    async def set_link(self, key: str, url: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """
+                INSERT INTO bot_links (key, url) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET url = excluded.url
+                """,
+                (key, url),
+            )
             await db.commit()

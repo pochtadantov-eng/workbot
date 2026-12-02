@@ -1,0 +1,78 @@
+"""Default copy and labels for the accepted-member menu."""
+
+MAIN_MENU = (
+    "✅ <b>Главное меню</b>\n"
+    "\n"
+    "👤 <b>Профиль</b> — личный кабинет / статистика / кошельки\n"
+    "📂 <b>Направления</b> — офферы, домены, мои ссылки и мануалы\n"
+    "📝 <b>Помощь</b> — контакты поддержки команды\n"
+    "📢 <b>Канал</b> / 👥 <b>Группа</b> — сообщество команды"
+)
+
+PROFILE_TEMPLATE = (
+    "👤 <b>Псевдоним:</b> {nickname}\n"
+    "🌌 <b>ID:</b> {user_id}\n"
+    "📅 <b>Дата входа:</b> {joined_at}\n"
+    "⚗️ <b>Заработано:</b> {earned}$\n"
+    "💸 <b>Процент:</b> {percent}%\n"
+    "🔗 <b>Ваша ссылка для приглашения:</b>\n"
+    "{ref_link}"
+)
+
+DIRECTIONS_MENU = (
+    "📁 <b>Работа</b>\n"
+    "\n"
+    "Выберите раздел:\n"
+    "Снизу кнопки направлений."
+)
+
+HELP_MENU = (
+    "📞 <b>Контакты команды:</b>\n"
+    "\n"
+    "Снизу кнопки."
+)
+
+# Reply keyboard labels
+BTN_PROFILE = "👤 Профиль"
+BTN_DIRECTIONS = "📂 Направления"
+BTN_HELP = "📝 Помощь"
+BTN_CHANNEL = "📢 Канал"
+BTN_GROUP = "👥 Группа"
+
+# Inline
+BTN_BACK = "⬅️ Назад"
+BTN_SHARE_PROFILE = "🔗 Поделиться профилем"
+
+DIRECTIONS = (
+    ("heleket", "Heleket REF"),
+    ("xrocket", "XROCKET | Cryptobot"),
+    ("binance", "Binance"),
+    ("yandex", "Яндекс"),
+    ("mining", "Майнинг"),
+)
+
+CONTACTS = (
+    ("papanya", "Папаня"),
+    ("curator", "Куратор"),
+    ("vbiver", "Вбивер"),
+)
+
+MENU_TEXT_KEYS: dict[str, tuple[str, str]] = {
+    "main_menu": ("Главное меню участника", MAIN_MENU),
+    "profile": ("Профиль участника", PROFILE_TEMPLATE),
+    "directions": ("Направления", DIRECTIONS_MENU),
+    "help": ("Помощь / контакты", HELP_MENU),
+}
+
+DEFAULT_LINKS: dict[str, str] = {
+    "channel": "https://t.me/",
+    "group": "https://t.me/",
+    "dir_heleket": "https://t.me/",
+    "dir_xrocket": "https://t.me/",
+    "dir_binance": "https://t.me/",
+    "dir_yandex": "https://t.me/",
+    "dir_mining": "https://t.me/",
+    "contact_papanya": "https://t.me/",
+    "contact_curator": "https://t.me/",
+    "contact_vbiver": "https://t.me/",
+}

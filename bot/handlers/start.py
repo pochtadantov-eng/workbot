@@ -8,7 +8,9 @@ from bot.config import Settings
 from bot.content_format import answer_stage_messages, html_to_plain
 from bot.db import ApplicationStore
 from bot.form_message import build_application_form_messages
+from bot.handlers.member import show_main_menu
 from bot.keyboards import admin_reply_keyboard, apply_keyboard
+from bot.member_menu import nickname_from_application
 from bot.states import ApplicationForm
 
 router = Router(name="start")
@@ -42,6 +44,16 @@ async def cmd_start(
         )
         return
 
+    if user and await store.is_accepted_member(user.id):
+        app = await store.get_application(user.id)
+        nickname = nickname_from_application(
+            app.full_name if app else (user.first_name or "member"),
+            app.username if app else user.username,
+        )
+        await store.ensure_member(user_id=user.id, nickname=nickname)
+        await show_main_menu(message, store)
+        return
+
     if user and await store.has_application(user.id):
         await answer_stage_messages(
             message, await store.list_stage_messages("already_submitted")
@@ -71,6 +83,12 @@ async def on_apply(
     settings: Settings,
 ) -> None:
     user = callback.from_user
+    if user and await store.is_accepted_member(user.id):
+        await callback.answer()
+        if callback.message:
+            await show_main_menu(callback.message, store)
+        return
+
     if (
         user
         and not settings.is_admin(user.id, user.username)

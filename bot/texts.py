@@ -1,5 +1,7 @@
 """Default copy for each bot stage. Admins can override these in the database."""
 
+from bot.member_texts import MENU_TEXT_KEYS
+
 WELCOME = (
     "📈 ОТКРЫТ НАБОР В КОМАНДУ «GREEN PROJECT»\n"
     "\n"
@@ -46,9 +48,10 @@ ALREADY_SUBMITTED = (
 )
 
 ACCEPTED = (
-    "✅ Ваша заявка одобрена!\n"
+    "🎉 Добро пожаловать в команду!\n"
+    "Ваша заявка одобрена ✅\n"
     "\n"
-    "Администрация скоро свяжется с вами."
+    "1️⃣ Жми /start для вызова меню"
 )
 
 REJECTED = (
@@ -81,3 +84,4 @@ TEXT_KEYS: dict[str, tuple[str, str]] = {
     "accepted": ("Сообщение при принятии", ACCEPTED),
     "rejected": ("Сообщение при отклонении", REJECTED),
 }
+TEXT_KEYS.update(MENU_TEXT_KEYS)
