@@ -1,0 +1,39 @@
+from pathlib import Path
+
+import pytest
+
+from bot.db import ApplicationStore
+from bot.member_menu import render_profile_text, share_profile_url
+from bot.member_texts import PROFILE_TEMPLATE
+
+
+@pytest.mark.asyncio
+async def test_ensure_member_and_profile_render(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+
+    member = await store.ensure_member(user_id=42, nickname="Gayedud")
+    again = await store.ensure_member(user_id=42, nickname="Other")
+    assert again.ref_code == member.ref_code
+    assert member.nickname == "Gayedud"
+
+    text = render_profile_text(PROFILE_TEMPLATE, member, "GreenTM_bot")
+    assert "Gayedud" in text
+    assert "42" in text
+    assert member.ref_code in text
+    assert "70%" in text
+
+    share = share_profile_url(
+        f"https://t.me/GreenTM_bot?start={member.ref_code}",
+        member.nickname,
+    )
+    assert share.startswith("https://t.me/share/url?")
+
+
+@pytest.mark.asyncio
+async def test_default_links_exist(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+    assert (await store.get_link("channel")).startswith("http")
+    await store.set_link("channel", "https://t.me/example_channel")
+    assert await store.get_link("channel") == "https://t.me/example_channel"
