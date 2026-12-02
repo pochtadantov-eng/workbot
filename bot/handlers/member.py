@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.config import Settings
-from bot.content_format import answer_stage_messages, html_to_plain
+from bot.content_format import answer_stage_messages
 from bot.db import ApplicationStore
 from bot.keyboards import remove_reply_keyboard
 from bot.member_menu import (
@@ -81,11 +81,17 @@ async def _ensure_member_record(user, store: ApplicationStore):
 async def _link_keyboard(
     store: ApplicationStore, open_text: str, url: str
 ) -> InlineKeyboardMarkup:
-    back = html_to_plain(await store.get_text("btn_back")).strip() or "⬅️ Назад"
+    from bot.button_utils import inline_button
+    from bot.content_format import parse_button_label
+
+    open_label = parse_button_label(open_text)
+    back = parse_button_label(await store.get_text("btn_back"))
+    if back.text == "•":
+        back = parse_button_label("⬅️ Назад")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=open_text[:64], url=url)],
-            [InlineKeyboardButton(text=back[:64], callback_data="member:menu")],
+            [inline_button(open_label, url=url)],
+            [inline_button(back, callback_data="member:menu")],
         ]
     )
 
@@ -172,7 +178,7 @@ async def open_channel(
     if not callback.message:
         return
     url = await store.get_link("channel")
-    open_text = html_to_plain(await store.get_text("btn_open_channel")).strip()
+    open_text = await store.get_text("btn_open_channel")
     await callback.message.answer(
         "📢 Канал команды:",
         reply_markup=await _link_keyboard(
@@ -194,7 +200,7 @@ async def open_group(
     if not callback.message:
         return
     url = await store.get_link("group")
-    open_text = html_to_plain(await store.get_text("btn_open_group")).strip()
+    open_text = await store.get_text("btn_open_group")
     await callback.message.answer(
         "👥 Группа команды:",
         reply_markup=await _link_keyboard(

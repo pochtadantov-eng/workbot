@@ -12,11 +12,10 @@ from bot.config import Settings
 from bot.content_format import (
     answer_stage,
     answer_stage_messages,
-    button_label_from_html,
     extract_media,
-    has_custom_emoji_markup,
     html_to_plain,
     message_to_html,
+    parse_button_label,
     send_stage_messages,
 )
 from bot.db import Application, ApplicationStore
@@ -91,7 +90,7 @@ async def _dispatch_admin_reply_button(
         await _show_texts_menu(message)
     elif plain == BTN_PREVIEW:
         welcome = await store.list_stage_messages("welcome")
-        button = html_to_plain(await store.get_text("apply_button"))
+        button = await store.get_text("apply_button")
         await message.answer("👁 Так видят пользователи на /start:")
         await answer_stage_messages(
             message, welcome, reply_markup=apply_keyboard(button)
@@ -262,7 +261,7 @@ async def reply_preview(
         return
     await state.clear()
     welcome = await store.list_stage_messages("welcome")
-    button = html_to_plain(await store.get_text("apply_button"))
+    button = await store.get_text("apply_button")
     await message.answer("👁 Так видят пользователи на /start:")
     await answer_stage_messages(
         message, welcome, reply_markup=apply_keyboard(button)
@@ -683,10 +682,10 @@ async def admin_replace_message(
     if callback.message:
         if is_button_key(content.key):
             hint = (
-                "Только текст кнопки.\n"
-                "Важно: в кнопках работают обычные эмодзи "
-                "(👤 🗂 📑), не премиум/кастомные — они станут 🔵.\n"
-                "Пример: 👤 Профиль"
+                "Текст кнопки — можно с премиум-эмодзи.\n"
+                "Пример: 👤 Профиль\n"
+                "(если у владельца бота Telegram Premium, "
+                "премиум-эмодзи отобразятся на кнопке)"
             )
         else:
             hint = "текст / фото+текст / GIF+текст."
@@ -763,24 +762,20 @@ async def _save_from_message(
 
     custom_emoji_note = ""
     if is_button_key(key):
-        previous = await store.get_text(key)
-        used_custom = has_custom_emoji_markup(html_value)
-        plain = button_label_from_html(html_value, previous=previous).strip()
-        if not plain:
+        parsed = parse_button_label(html_value)
+        if not parsed.text or parsed.text == "•" and not html_to_plain(html_value):
             await message.answer("Текст кнопки не может быть пустым.")
             return
-        if "\n" in plain:
+        if "\n" in html_to_plain(html_value):
             await message.answer("Текст кнопки должен быть в одну строку.")
             return
-        if len(plain) > 64:
+        if len(parsed.text) > 64:
             await message.answer("Слишком длинно для кнопки (макс. 64 символа).")
             return
-        # Buttons cannot render premium/custom emoji — store plain unicode only.
-        html_value = escape(plain)
-        if used_custom:
+        if parsed.icon_custom_emoji_id:
             custom_emoji_note = (
-                "\n⚠️ Кастомные эмодзи в кнопках Telegram не поддерживает — "
-                "сохранён обычный вариант."
+                "\n✨ Премиум-эмодзи сохранён и будет на кнопке "
+                "(нужен Premium у владельца бота)."
             )
 
     if mode == "add":

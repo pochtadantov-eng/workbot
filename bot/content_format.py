@@ -56,32 +56,47 @@ def has_custom_emoji_markup(value: str) -> bool:
     return bool(TG_EMOJI_RE.search(value or ""))
 
 
-def button_label_from_html(value: str, *, previous: str | None = None) -> str:
-    """
-    Telegram buttons only support regular unicode emoji.
-    Premium/custom <tg-emoji> falls back to a placeholder (often 🔵) — when that
-    happens, keep the previous button emoji if we still have one.
-    """
-    plain = html_to_plain(value)
-    if not has_custom_emoji_markup(value):
-        return plain
+@dataclass(frozen=True, slots=True)
+class ButtonLabel:
+    """Inline/reply button text + optional premium icon (Bot API icon_custom_emoji_id)."""
 
-    prev_plain = html_to_plain(previous or "")
-    # Replace leading placeholder circles with the previous leading emoji/symbol.
-    placeholders = ("🔵", "⚪️", "⚫", "⬤")
-    if prev_plain and any(plain.startswith(p) for p in placeholders):
-        # Take leading non-space run from previous label as the emoji/prefix.
-        prev_prefix = prev_plain.split(" ", 1)[0]
-        rest = plain
-        for p in placeholders:
-            if rest.startswith(p):
-                rest = rest[len(p) :].lstrip()
-                break
-        if prev_prefix and rest:
-            return f"{prev_prefix} {rest}".strip()
-        if prev_prefix:
-            return prev_prefix
-    return plain
+    text: str
+    icon_custom_emoji_id: str | None = None
+
+
+def first_custom_emoji_id(value: str) -> str | None:
+    match = TG_EMOJI_RE.search(value or "")
+    return match.group(1) if match else None
+
+
+def parse_button_label(value: str) -> ButtonLabel:
+    """
+    Build a keyboard button label from stored HTML.
+    Premium <tg-emoji> becomes icon_custom_emoji_id; button text stays plain.
+    """
+    raw = value or ""
+    match = TG_EMOJI_RE.search(raw)
+    icon_id = match.group(1) if match else None
+    plain = html_to_plain(raw)
+    if icon_id and match is not None:
+        # Drop the custom-emoji fallback glyph from the visible text
+        # (Telegram draws the premium icon separately before the label).
+        fallback = html_to_plain(match.group(2) or "")
+        if fallback and plain.startswith(fallback):
+            plain = plain[len(fallback) :].lstrip()
+        else:
+            for placeholder in ("🔵", "⚪️", "⚫", "⬤"):
+                if plain.startswith(placeholder):
+                    plain = plain[len(placeholder) :].lstrip()
+                    break
+    text = plain.strip() or "•"
+    return ButtonLabel(text=text[:64], icon_custom_emoji_id=icon_id)
+
+
+def button_label_from_html(value: str, *, previous: str | None = None) -> str:
+    """Compatibility helper: plain button text only."""
+    del previous  # kept for older call sites
+    return parse_button_label(value).text
 
 
 def extract_media(message: Message) -> tuple[str | None, str | None]:

@@ -7,6 +7,8 @@ from aiogram.types import (
 )
 
 from bot import texts as default_texts
+from bot.button_utils import inline_button
+from bot.content_format import parse_button_label
 from bot.db import Application
 
 # Reply-keyboard labels for admins (shown under the chat input; can be hidden).
@@ -19,11 +21,9 @@ BTN_HIDE_ADMIN = "🙈 Скрыть панель"
 
 
 def apply_keyboard(button_text: str | None = None) -> InlineKeyboardMarkup:
-    label = button_text or default_texts.APPLY_BUTTON
+    label = parse_button_label(button_text or default_texts.APPLY_BUTTON)
     return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=label, callback_data="apply")]
-        ]
+        inline_keyboard=[[inline_button(label, callback_data="apply")]]
     )
 
 

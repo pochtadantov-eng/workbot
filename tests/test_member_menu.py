@@ -44,11 +44,19 @@ async def test_member_keyboard_uses_editable_labels(tmp_path: Path) -> None:
     store = ApplicationStore(tmp_path / "apps.db")
     await store.connect()
     await store.set_text("btn_profile", "💚 Мой профиль")
+    await store.set_text(
+        "btn_directions",
+        '<tg-emoji emoji-id="5010356285980280127">🔵</tg-emoji> Направления',
+    )
     keyboard = await member_menu_keyboard(store)
     labels = [btn.text for row in keyboard.inline_keyboard for btn in row]
     callbacks = [btn.callback_data for row in keyboard.inline_keyboard for btn in row]
+    icons = [
+        btn.icon_custom_emoji_id for row in keyboard.inline_keyboard for btn in row
+    ]
     assert "💚 Мой профиль" in labels
-    assert "📂 Направления" in labels
+    assert "Направления" in labels
+    assert "5010356285980280127" in icons
     assert "member:profile" in callbacks
     assert "member:directions" in callbacks
 
