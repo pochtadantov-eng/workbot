@@ -52,6 +52,38 @@ def html_to_plain(value: str) -> str:
     return unescape(plain).strip()
 
 
+def has_custom_emoji_markup(value: str) -> bool:
+    return bool(TG_EMOJI_RE.search(value or ""))
+
+
+def button_label_from_html(value: str, *, previous: str | None = None) -> str:
+    """
+    Telegram buttons only support regular unicode emoji.
+    Premium/custom <tg-emoji> falls back to a placeholder (often 🔵) — when that
+    happens, keep the previous button emoji if we still have one.
+    """
+    plain = html_to_plain(value)
+    if not has_custom_emoji_markup(value):
+        return plain
+
+    prev_plain = html_to_plain(previous or "")
+    # Replace leading placeholder circles with the previous leading emoji/symbol.
+    placeholders = ("🔵", "⚪️", "⚫", "⬤")
+    if prev_plain and any(plain.startswith(p) for p in placeholders):
+        # Take leading non-space run from previous label as the emoji/prefix.
+        prev_prefix = prev_plain.split(" ", 1)[0]
+        rest = plain
+        for p in placeholders:
+            if rest.startswith(p):
+                rest = rest[len(p) :].lstrip()
+                break
+        if prev_prefix and rest:
+            return f"{prev_prefix} {rest}".strip()
+        if prev_prefix:
+            return prev_prefix
+    return plain
+
+
 def extract_media(message: Message) -> tuple[str | None, str | None]:
     """Return (media_type, file_id) for photo / GIF / animation."""
     if message.photo:

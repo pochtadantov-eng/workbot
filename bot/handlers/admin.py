@@ -12,7 +12,9 @@ from bot.config import Settings
 from bot.content_format import (
     answer_stage,
     answer_stage_messages,
+    button_label_from_html,
     extract_media,
+    has_custom_emoji_markup,
     html_to_plain,
     message_to_html,
     send_stage_messages,
@@ -681,7 +683,9 @@ async def admin_replace_message(
     if callback.message:
         if is_button_key(content.key):
             hint = (
-                "Только текст кнопки (можно с эмодзи).\n"
+                "Только текст кнопки.\n"
+                "Важно: в кнопках работают обычные эмодзи "
+                "(👤 🗂 📑), не премиум/кастомные — они станут 🔵.\n"
                 "Пример: 👤 Профиль"
             )
         else:
@@ -757,8 +761,11 @@ async def _save_from_message(
         await message.answer("Пришлите текст или фото/GIF с подписью.")
         return
 
+    custom_emoji_note = ""
     if is_button_key(key):
-        plain = html_to_plain(html_value).strip()
+        previous = await store.get_text(key)
+        used_custom = has_custom_emoji_markup(html_value)
+        plain = button_label_from_html(html_value, previous=previous).strip()
         if not plain:
             await message.answer("Текст кнопки не может быть пустым.")
             return
@@ -768,6 +775,13 @@ async def _save_from_message(
         if len(plain) > 64:
             await message.answer("Слишком длинно для кнопки (макс. 64 символа).")
             return
+        # Buttons cannot render premium/custom emoji — store plain unicode only.
+        html_value = escape(plain)
+        if used_custom:
+            custom_emoji_note = (
+                "\n⚠️ Кастомные эмодзи в кнопках Telegram не поддерживает — "
+                "сохранён обычный вариант."
+            )
 
     if mode == "add":
         if not html_value:
@@ -810,9 +824,9 @@ async def _save_from_message(
 
     await state.clear()
     title, _default = default_texts.TEXT_KEYS[key]
-    note = ""
+    note = custom_emoji_note
     if is_button_key(key) and key.startswith("btn_"):
-        note = "\nНовые подписи кнопок появятся в следующем меню участника."
+        note += "\nНовые подписи кнопок появятся в следующем меню участника."
     await message.answer(f"✅ Сохранено: {escape(title)}{note}")
     if saved:
         await answer_stage(message, saved)
