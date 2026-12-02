@@ -5,7 +5,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import texts as default_texts
 from bot.config import Settings
-from bot.content_format import answer_stage_messages, html_to_plain
+from bot.content_format import answer_stage_messages
 from bot.db import ApplicationStore
 from bot.form_message import build_application_form_messages
 from bot.handlers.member import show_main_menu
@@ -23,7 +23,7 @@ async def _show_recruit_welcome(
     clear_reply_keyboard: bool = False,
 ) -> None:
     welcome_messages = await store.list_stage_messages("welcome")
-    button = html_to_plain(await store.get_text("apply_button"))
+    button = await store.get_text("apply_button")
     # Attach apply button to the last welcome message.
     # If we also need to clear an old reply keyboard, send it on the first
     # text response via a real non-empty message (Telegram rejects " ").
@@ -56,7 +56,9 @@ async def cmd_start(
             "🛠 Ты в режиме админа.\n"
             f"Заявок в ожидании: {len(pending)}\n"
             "\n"
-            "Внизу экрана твои кнопки панели.",
+            "Кнопки панели внизу. Можно свернуть иконкой клавиатуры "
+            "или кнопкой «🙈 Скрыть панель».\n"
+            "Вернуть панель: /admin",
             reply_markup=admin_reply_keyboard(),
         )
         return
@@ -68,7 +70,7 @@ async def cmd_start(
             app.username if app else user.username,
         )
         await store.ensure_member(user_id=user.id, nickname=nickname)
-        await show_main_menu(message, store)
+        await show_main_menu(message, store, clear_reply_keyboard=True)
         return
 
     # Rejected users can start over from the beginning.

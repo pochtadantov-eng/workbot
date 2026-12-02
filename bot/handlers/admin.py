@@ -15,13 +15,16 @@ from bot.content_format import (
     extract_media,
     html_to_plain,
     message_to_html,
+    parse_button_label,
     send_stage_messages,
 )
 from bot.db import Application, ApplicationStore
-from bot.member_menu import member_reply_keyboard, nickname_from_application
+from bot.member_menu import member_menu_keyboard, nickname_from_application
+from bot.texts import is_button_key
 from bot.keyboards import (
     BTN_ADMIN_PANEL,
     BTN_ALL,
+    BTN_HIDE_ADMIN,
     BTN_PENDING,
     BTN_PREVIEW,
     BTN_TEXTS,
@@ -31,6 +34,7 @@ from bot.keyboards import (
     applications_list_keyboard,
     apply_keyboard,
     cancel_edit_keyboard,
+    remove_reply_keyboard,
     stage_message_actions_keyboard,
     stage_messages_keyboard,
     texts_menu_keyboard,
@@ -45,6 +49,7 @@ ADMIN_REPLY_BUTTONS = {
     BTN_ALL,
     BTN_TEXTS,
     BTN_PREVIEW,
+    BTN_HIDE_ADMIN,
 }
 
 
@@ -72,6 +77,31 @@ async def _ensure_admin(event_user, settings: Settings) -> bool:
     return settings.is_admin(event_user.id, event_user.username)
 
 
+async def _dispatch_admin_reply_button(
+    message: Message, store: ApplicationStore, plain: str
+) -> None:
+    if plain == BTN_ADMIN_PANEL:
+        await _show_admin_home(message, store)
+    elif plain == BTN_PENDING:
+        await _show_apps_list(message, store, only_pending=True)
+    elif plain == BTN_ALL:
+        await _show_apps_list(message, store, only_pending=False)
+    elif plain == BTN_TEXTS:
+        await _show_texts_menu(message)
+    elif plain == BTN_PREVIEW:
+        welcome = await store.list_stage_messages("welcome")
+        button = await store.get_text("apply_button")
+        await message.answer("👁 Так видят пользователи на /start:")
+        await answer_stage_messages(
+            message, welcome, reply_markup=apply_keyboard(button)
+        )
+    elif plain == BTN_HIDE_ADMIN:
+        await message.answer(
+            "🙈 Панель скрыта.\nВернуть: /admin",
+            reply_markup=remove_reply_keyboard(),
+        )
+
+
 async def _show_admin_home(target: Message, store: ApplicationStore) -> None:
     pending = await store.list_applications(status="pending")
     text = (
@@ -79,11 +109,14 @@ async def _show_admin_home(target: Message, store: ApplicationStore) -> None:
         "\n"
         f"Ожидают решения: {len(pending)}\n"
         "\n"
-        "Кнопки внизу экрана — только у тебя.\n"
+        "Кнопки внизу — только у тебя.\n"
+        "Можно свернуть иконкой клавиатуры или «🙈 Скрыть панель».\n"
+        "Вернуть: /admin\n"
+        "\n"
         "Выберите раздел:"
     )
     await target.answer(text, reply_markup=admin_menu_keyboard(len(pending)))
-    await target.answer("👇 Панель всегда здесь:", reply_markup=admin_reply_keyboard())
+    await target.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
 
 
 async def _show_apps_list(message: Message, store: ApplicationStore, *, only_pending: bool) -> None:
@@ -99,9 +132,10 @@ async def _show_apps_list(message: Message, store: ApplicationStore, *, only_pen
 
 async def _show_texts_menu(message: Message) -> None:
     await message.answer(
-        "📝 Выберите этап.\n"
-        "В каждом этапе можно несколько сообщений подряд "
-        "(текст / фото / GIF).",
+        "📝 Выберите этап или кнопку.\n"
+        "В текстовых этапах можно несколько сообщений подряд "
+        "(текст / фото / GIF).\n"
+        "В пунктах «Кнопка: …» меняется подпись и эмодзи на кнопке.",
         reply_markup=texts_menu_keyboard(),
     )
 
@@ -109,6 +143,20 @@ async def _show_texts_menu(message: Message) -> None:
 async def _show_stage_editor(message: Message, store: ApplicationStore, key: str) -> None:
     title, _default = default_texts.TEXT_KEYS[key]
     messages = await store.list_stage_messages(key)
+    if is_button_key(key):
+        current = html_to_plain(messages[0].text).strip() if messages else ""
+        await message.answer(
+            f"✏️ {title}\n"
+            f"Сейчас: {current or '—'}\n"
+            "\n"
+            "Нажмите на сообщение ниже → «Заменить», "
+            "чтобы поменять эмодзи/текст кнопки.",
+            reply_markup=stage_messages_keyboard(key, messages),
+        )
+        if messages:
+            await answer_stage(message, messages[0])
+        return
+
     await message.answer(
         f"✏️ Этап: {title}\n"
         f"Сообщений: {len(messages)}\n"
@@ -146,6 +194,22 @@ async def reply_admin_panel(
         return
     await state.clear()
     await _show_admin_home(message, store)
+
+
+@router.message(F.text == BTN_HIDE_ADMIN)
+async def reply_hide_admin(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+) -> None:
+    if not await _ensure_admin(message.from_user, settings):
+        return
+    await state.clear()
+    await message.answer(
+        "🙈 Панель скрыта.\n"
+        "Вернуть: /admin",
+        reply_markup=remove_reply_keyboard(),
+    )
 
 
 @router.message(F.text == BTN_PENDING)
@@ -197,7 +261,7 @@ async def reply_preview(
         return
     await state.clear()
     welcome = await store.list_stage_messages("welcome")
-    button = html_to_plain(await store.get_text("apply_button"))
+    button = await store.get_text("apply_button")
     await message.answer("👁 Так видят пользователи на /start:")
     await answer_stage_messages(
         message, welcome, reply_markup=apply_keyboard(button)
@@ -309,7 +373,7 @@ async def admin_accept(
                 callback.bot,
                 user_id,
                 await store.list_stage_messages("main_menu"),
-                reply_markup=member_reply_keyboard(),
+                reply_markup=await member_menu_keyboard(store),
             )
         except Exception:
             pass
@@ -383,9 +447,9 @@ async def admin_texts(
     await callback.answer()
     if callback.message:
         await callback.message.edit_text(
-            "📝 Выберите этап.\n"
-            "В каждом этапе можно несколько сообщений подряд "
-            "(текст / фото / GIF).",
+            "📝 Выберите этап или кнопку.\n"
+            "В текстовых этапах — несколько сообщений подряд.\n"
+            "В пунктах «Кнопка: …» меняется эмодзи/подпись.",
             reply_markup=texts_menu_keyboard(),
         )
 
@@ -411,6 +475,17 @@ async def admin_edit_start(
     if callback.message:
         title, _default = default_texts.TEXT_KEYS[key]
         messages = await store.list_stage_messages(key)
+        if is_button_key(key):
+            current = html_to_plain(messages[0].text).strip() if messages else ""
+            await callback.message.edit_text(
+                f"✏️ {title}\n"
+                f"Сейчас: {current or '—'}\n"
+                "\n"
+                "Нажмите на сообщение → «Заменить», "
+                "чтобы поменять эмодзи/текст кнопки.",
+                reply_markup=stage_messages_keyboard(key, messages),
+            )
+            return
         await callback.message.edit_text(
             f"✏️ Этап: {title}\n"
             f"Сообщений: {len(messages)}\n"
@@ -454,7 +529,7 @@ async def admin_add_message(
     if key not in default_texts.TEXT_KEYS:
         await callback.answer("Неизвестный ключ", show_alert=True)
         return
-    if key == "apply_button":
+    if is_button_key(key):
         await callback.answer("Для кнопки только одно текстовое сообщение", show_alert=True)
         return
 
@@ -488,6 +563,7 @@ async def admin_message_view(
         not stage_messages
         or stage_messages[-1].message_id == content.message_id
     )
+    show_delay = (not is_button_key(content.key)) and (not is_last)
     await callback.message.answer(
         f"Сообщение #{content.position + 1} этапа «{content.key}»\n"
         f"Пауза после него: {content.delay_after_sec}с",
@@ -495,7 +571,7 @@ async def admin_message_view(
             content.key,
             message_id,
             delay_after_sec=content.delay_after_sec,
-            show_delay=not is_last,
+            show_delay=show_delay,
         ),
     )
     await answer_stage(callback.message, content)
@@ -544,21 +620,7 @@ async def admin_delay_save(
     plain = (message.text or "").strip()
     if plain in ADMIN_REPLY_BUTTONS:
         await state.clear()
-        if plain == BTN_ADMIN_PANEL:
-            await _show_admin_home(message, store)
-        elif plain == BTN_PENDING:
-            await _show_apps_list(message, store, only_pending=True)
-        elif plain == BTN_ALL:
-            await _show_apps_list(message, store, only_pending=False)
-        elif plain == BTN_TEXTS:
-            await _show_texts_menu(message)
-        elif plain == BTN_PREVIEW:
-            welcome = await store.list_stage_messages("welcome")
-            button = html_to_plain(await store.get_text("apply_button"))
-            await message.answer("👁 Так видят пользователи на /start:")
-            await answer_stage_messages(
-                message, welcome, reply_markup=apply_keyboard(button)
-            )
+        await _dispatch_admin_reply_button(message, store, plain)
         return
 
     if not plain.isdigit():
@@ -618,11 +680,15 @@ async def admin_replace_message(
     )
     await callback.answer()
     if callback.message:
-        hint = (
-            "Только текст."
-            if content.key == "apply_button"
-            else "текст / фото+текст / GIF+текст."
-        )
+        if is_button_key(content.key):
+            hint = (
+                "Текст кнопки — можно с премиум-эмодзи.\n"
+                "Пример: 👤 Профиль\n"
+                "(если у владельца бота Telegram Premium, "
+                "премиум-эмодзи отобразятся на кнопке)"
+            )
+        else:
+            hint = "текст / фото+текст / GIF+текст."
         await callback.message.answer(
             f"✏️ Пришлите замену для сообщения #{content.position + 1}:\n{hint}",
             reply_markup=cancel_edit_keyboard(f"admin:edit:{content.key}"),
@@ -643,7 +709,7 @@ async def admin_delete_message(
     if content is None:
         await callback.answer("Уже удалено", show_alert=True)
         return
-    if content.key == "apply_button":
+    if is_button_key(content.key):
         await callback.answer("Кнопку нельзя удалить, только заменить", show_alert=True)
         return
 
@@ -679,7 +745,7 @@ async def _save_from_message(
         )
         return
 
-    if key == "apply_button" and with_media:
+    if is_button_key(key) and with_media:
         await message.answer("Для кнопки нужен только текст, без фото/GIF.")
         return
 
@@ -693,6 +759,24 @@ async def _save_from_message(
     if not html_value and not media_file_id:
         await message.answer("Пришлите текст или фото/GIF с подписью.")
         return
+
+    custom_emoji_note = ""
+    if is_button_key(key):
+        parsed = parse_button_label(html_value)
+        if not parsed.text or parsed.text == "•" and not html_to_plain(html_value):
+            await message.answer("Текст кнопки не может быть пустым.")
+            return
+        if "\n" in html_to_plain(html_value):
+            await message.answer("Текст кнопки должен быть в одну строку.")
+            return
+        if len(parsed.text) > 64:
+            await message.answer("Слишком длинно для кнопки (макс. 64 символа).")
+            return
+        if parsed.icon_custom_emoji_id:
+            custom_emoji_note = (
+                "\n✨ Премиум-эмодзи сохранён и будет на кнопке "
+                "(нужен Premium у владельца бота)."
+            )
 
     if mode == "add":
         if not html_value:
@@ -711,8 +795,8 @@ async def _save_from_message(
         await message.answer("👇 Панель:", reply_markup=admin_reply_keyboard())
         return
 
-    # replace single message or whole apply_button
-    if key == "apply_button":
+    # replace single message or whole button label
+    if is_button_key(key):
         saved = await store.set_stage(key, html_value, clear_media=True)
     else:
         if message_id is None:
@@ -735,7 +819,10 @@ async def _save_from_message(
 
     await state.clear()
     title, _default = default_texts.TEXT_KEYS[key]
-    await message.answer(f"✅ Сохранено: {escape(title)}")
+    note = custom_emoji_note
+    if is_button_key(key) and key.startswith("btn_"):
+        note += "\nНовые подписи кнопок появятся в следующем меню участника."
+    await message.answer(f"✅ Сохранено: {escape(title)}{note}")
     if saved:
         await answer_stage(message, saved)
     await _show_stage_editor(message, store, key)
@@ -756,21 +843,7 @@ async def admin_edit_save_text(
     plain = (message.text or "").strip()
     if plain in ADMIN_REPLY_BUTTONS:
         await state.clear()
-        if plain == BTN_ADMIN_PANEL:
-            await _show_admin_home(message, store)
-        elif plain == BTN_PENDING:
-            await _show_apps_list(message, store, only_pending=True)
-        elif plain == BTN_ALL:
-            await _show_apps_list(message, store, only_pending=False)
-        elif plain == BTN_TEXTS:
-            await _show_texts_menu(message)
-        elif plain == BTN_PREVIEW:
-            welcome = await store.list_stage_messages("welcome")
-            button = html_to_plain(await store.get_text("apply_button"))
-            await message.answer("👁 Так видят пользователи на /start:")
-            await answer_stage_messages(
-                message, welcome, reply_markup=apply_keyboard(button)
-            )
+        await _dispatch_admin_reply_button(message, store, plain)
         return
 
     await _save_from_message(message, state, store, with_media=False)

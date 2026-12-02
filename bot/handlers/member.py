@@ -2,161 +2,210 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.config import Settings
 from bot.content_format import answer_stage_messages
 from bot.db import ApplicationStore
+from bot.keyboards import remove_reply_keyboard
 from bot.member_menu import (
-    back_keyboard,
     directions_keyboard,
     help_keyboard,
-    member_reply_keyboard,
+    member_menu_keyboard,
     profile_keyboard,
     profile_stage_messages,
     share_profile_url,
-)
-from bot.member_texts import (
-    BTN_CHANNEL,
-    BTN_DIRECTIONS,
-    BTN_GROUP,
-    BTN_HELP,
-    BTN_PROFILE,
 )
 
 router = Router(name="member")
 
 
-async def _bot_username(message: Message) -> str:
+async def _bot_username_from_message(message: Message) -> str:
     if message.bot is None:
         return "GreenTM_bot"
     me = await message.bot.get_me()
     return me.username or "GreenTM_bot"
 
 
-async def show_main_menu(message: Message, store: ApplicationStore) -> None:
+async def _bot_username_from_callback(callback: CallbackQuery) -> str:
+    if callback.bot is None:
+        return "GreenTM_bot"
+    me = await callback.bot.get_me()
+    return me.username or "GreenTM_bot"
+
+
+async def show_main_menu(
+    message: Message,
+    store: ApplicationStore,
+    *,
+    clear_reply_keyboard: bool = False,
+) -> None:
+    if clear_reply_keyboard:
+        # Telegram needs a real message to drop an old bottom reply keyboard.
+        await message.answer(
+            "📌 Меню теперь под сообщением.",
+            reply_markup=remove_reply_keyboard(),
+        )
     await answer_stage_messages(
         message,
         await store.list_stage_messages("main_menu"),
-        reply_markup=member_reply_keyboard(),
+        reply_markup=await member_menu_keyboard(store),
     )
 
 
-async def _require_member(
-    message: Message,
+async def _require_member_user(
+    user,
     store: ApplicationStore,
     settings: Settings,
 ) -> bool:
-    user = message.from_user
     if user is None:
         return False
+    if await store.is_accepted_member(user.id):
+        return True
     if settings.is_admin(user.id, user.username):
-        # Admins keep admin keyboard; member buttons still work if they want.
-        pass
-    if not await store.is_accepted_member(user.id):
-        return False
-    return True
+        return True
+    return False
 
 
-@router.message(F.text == BTN_PROFILE)
-async def open_profile(
-    message: Message,
-    state: FSMContext,
-    store: ApplicationStore,
-    settings: Settings,
-) -> None:
-    if not await _require_member(message, store, settings):
-        return
-    await state.clear()
-    user = message.from_user
-    assert user is not None
+async def _ensure_member_record(user, store: ApplicationStore):
     member = await store.get_member(user.id)
-    if member is None:
-        app = await store.get_application(user.id)
-        nickname = (app.username if app and app.username else None) or (
-            user.username or user.first_name or "member"
-        )
-        member = await store.ensure_member(user_id=user.id, nickname=nickname)
-
-    username = await _bot_username(message)
-    ref_link = f"https://t.me/{username}?start={member.ref_code}"
-    await answer_stage_messages(
-        message,
-        await profile_stage_messages(store, member, username),
-        reply_markup=profile_keyboard(share_profile_url(ref_link, member.nickname)),
+    if member is not None:
+        return member
+    app = await store.get_application(user.id)
+    nickname = (app.username if app and app.username else None) or (
+        user.username or user.first_name or "member"
     )
+    return await store.ensure_member(user_id=user.id, nickname=nickname)
 
 
-@router.message(F.text == BTN_DIRECTIONS)
-async def open_directions(
-    message: Message,
-    state: FSMContext,
-    store: ApplicationStore,
-    settings: Settings,
-) -> None:
-    if not await _require_member(message, store, settings):
-        return
-    await state.clear()
-    await answer_stage_messages(
-        message,
-        await store.list_stage_messages("directions"),
-        reply_markup=await directions_keyboard(store),
-    )
+async def _link_keyboard(
+    store: ApplicationStore, open_text: str, url: str
+) -> InlineKeyboardMarkup:
+    from bot.button_utils import inline_button
+    from bot.content_format import parse_button_label
 
-
-@router.message(F.text == BTN_HELP)
-async def open_help(
-    message: Message,
-    state: FSMContext,
-    store: ApplicationStore,
-    settings: Settings,
-) -> None:
-    if not await _require_member(message, store, settings):
-        return
-    await state.clear()
-    await answer_stage_messages(
-        message,
-        await store.list_stage_messages("help"),
-        reply_markup=await help_keyboard(store),
-    )
-
-
-def _link_keyboard(open_text: str, url: str) -> InlineKeyboardMarkup:
+    open_label = parse_button_label(open_text)
+    back = parse_button_label(await store.get_text("btn_back"))
+    if back.text == "•":
+        back = parse_button_label("⬅️ Назад")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=open_text, url=url)],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="member:menu")],
+            [inline_button(open_label, url=url)],
+            [inline_button(back, callback_data="member:menu")],
         ]
     )
 
 
-@router.message(F.text == BTN_CHANNEL)
-async def open_channel(
-    message: Message,
+@router.callback_query(F.data == "member:profile")
+async def open_profile(
+    callback: CallbackQuery,
+    state: FSMContext,
     store: ApplicationStore,
     settings: Settings,
 ) -> None:
-    if not await _require_member(message, store, settings):
+    user = callback.from_user
+    if not await _require_member_user(user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
         return
-    url = await store.get_link("channel")
-    await message.answer(
-        "📢 Канал команды:",
-        reply_markup=_link_keyboard("Перейти в канал", url),
+    await state.clear()
+    await callback.answer()
+    if not callback.message:
+        return
+
+    assert user is not None
+    member = await _ensure_member_record(user, store)
+    username = await _bot_username_from_callback(callback)
+    ref_link = f"https://t.me/{username}?start={member.ref_code}"
+    await answer_stage_messages(
+        callback.message,
+        await profile_stage_messages(store, member, username),
+        reply_markup=await profile_keyboard(
+            store, share_profile_url(ref_link, member.nickname)
+        ),
     )
 
 
-@router.message(F.text == BTN_GROUP)
-async def open_group(
-    message: Message,
+@router.callback_query(F.data == "member:directions")
+async def open_directions(
+    callback: CallbackQuery,
+    state: FSMContext,
     store: ApplicationStore,
     settings: Settings,
 ) -> None:
-    if not await _require_member(message, store, settings):
+    if not await _require_member_user(callback.from_user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await callback.answer()
+    if callback.message:
+        await answer_stage_messages(
+            callback.message,
+            await store.list_stage_messages("directions"),
+            reply_markup=await directions_keyboard(store),
+        )
+
+
+@router.callback_query(F.data == "member:help")
+async def open_help(
+    callback: CallbackQuery,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _require_member_user(callback.from_user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await callback.answer()
+    if callback.message:
+        await answer_stage_messages(
+            callback.message,
+            await store.list_stage_messages("help"),
+            reply_markup=await help_keyboard(store),
+        )
+
+
+@router.callback_query(F.data == "member:channel")
+async def open_channel(
+    callback: CallbackQuery,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _require_member_user(callback.from_user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await callback.answer()
+    if not callback.message:
+        return
+    url = await store.get_link("channel")
+    open_text = await store.get_text("btn_open_channel")
+    await callback.message.answer(
+        "📢 Канал команды:",
+        reply_markup=await _link_keyboard(
+            store, open_text or "Перейти в канал", url
+        ),
+    )
+
+
+@router.callback_query(F.data == "member:group")
+async def open_group(
+    callback: CallbackQuery,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _require_member_user(callback.from_user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await callback.answer()
+    if not callback.message:
         return
     url = await store.get_link("group")
-    await message.answer(
+    open_text = await store.get_text("btn_open_group")
+    await callback.message.answer(
         "👥 Группа команды:",
-        reply_markup=_link_keyboard("Перейти в группу", url),
+        reply_markup=await _link_keyboard(
+            store, open_text or "Перейти в группу", url
+        ),
     )
 
 
@@ -167,11 +216,9 @@ async def back_to_menu(
     store: ApplicationStore,
     settings: Settings,
 ) -> None:
-    user = callback.from_user
-    if user is None or not await store.is_accepted_member(user.id):
-        if not (user and settings.is_admin(user.id, user.username)):
-            await callback.answer("Нет доступа", show_alert=True)
-            return
+    if not await _require_member_user(callback.from_user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
     await state.clear()
     await callback.answer()
     if callback.message:

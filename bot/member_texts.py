@@ -42,6 +42,8 @@ BTN_GROUP = "👥 Группа"
 # Inline
 BTN_BACK = "⬅️ Назад"
 BTN_SHARE_PROFILE = "🔗 Поделиться профилем"
+BTN_OPEN_CHANNEL = "Перейти в канал"
+BTN_OPEN_GROUP = "Перейти в группу"
 
 DIRECTIONS = (
     ("heleket", "Heleket REF"),
@@ -63,6 +65,31 @@ MENU_TEXT_KEYS: dict[str, tuple[str, str]] = {
     "directions": ("Направления", DIRECTIONS_MENU),
     "help": ("Помощь / контакты", HELP_MENU),
 }
+
+# Single-line button labels editable from admin (emoji + text).
+BUTTON_TEXT_KEYS: dict[str, tuple[str, str]] = {
+    "btn_profile": ("Кнопка: Профиль", BTN_PROFILE),
+    "btn_directions": ("Кнопка: Направления", BTN_DIRECTIONS),
+    "btn_help": ("Кнопка: Помощь", BTN_HELP),
+    "btn_channel": ("Кнопка: Канал", BTN_CHANNEL),
+    "btn_group": ("Кнопка: Группа", BTN_GROUP),
+    "btn_back": ("Кнопка: Назад", BTN_BACK),
+    "btn_share_profile": ("Кнопка: Поделиться профилем", BTN_SHARE_PROFILE),
+    "btn_open_channel": ("Кнопка: Перейти в канал", BTN_OPEN_CHANNEL),
+    "btn_open_group": ("Кнопка: Перейти в группу", BTN_OPEN_GROUP),
+}
+BUTTON_TEXT_KEYS.update(
+    {
+        f"btn_dir_{key}": (f"Кнопка направления: {title}", title)
+        for key, title in DIRECTIONS
+    }
+)
+BUTTON_TEXT_KEYS.update(
+    {
+        f"btn_contact_{key}": (f"Кнопка контакта: {title}", title)
+        for key, title in CONTACTS
+    }
+)
 
 DEFAULT_LINKS: dict[str, str] = {
     "channel": "https://t.me/",
