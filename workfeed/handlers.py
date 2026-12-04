@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import html
-
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -284,6 +282,20 @@ async def set_user_limits(
     )
 
 
+def _template_html_from_message(message: Message) -> str:
+    """Keep premium/custom emoji as <tg-emoji>, plus bold/links/etc."""
+    plain = (message.text or "").strip()
+    if not plain:
+        raise ValueError("empty")
+    if plain.casefold() in {"сброс", "reset", "default"}:
+        return POST_TEMPLATE
+    # html_text rebuilds entities (including custom_emoji_id) as Telegram HTML.
+    body = (message.html_text or "").strip()
+    if not body:
+        raise ValueError("empty")
+    return body
+
+
 @router.message(Command("template"))
 @router.message(F.text == BTN_TEMPLATE)
 async def ask_template(
@@ -292,22 +304,27 @@ async def ask_template(
     if not await _require_admin(message, settings):
         return
     await state.set_state(WorkfeedSettings.waiting_template)
-    current = html.escape(store.post_template)
     await message.answer(
         "📝 <b>Шаблон сообщения о ворке</b>\n"
         "\n"
-        "Сейчас:\n"
-        f"<pre>{current}</pre>\n"
+        "Пришли новый текст целиком — как в канале.\n"
+        "Премиум-эмодзи и форматирование сохраняются.\n"
         "\n"
-        "Пришли новый текст целиком. Плейсхолдеры:\n"
+        "Плейсхолдеры:\n"
         "<code>{username}</code> — воркер\n"
         "<code>{direction}</code> — направление\n"
         "<code>{amount}</code> — сумма\n"
         "<code>{time}</code> — время\n"
         "\n"
-        "Можно HTML-теги Telegram (<code>&lt;b&gt;</code> и т.п.).\n"
-        "Чтобы вернуть дефолт — пришли: <code>сброс</code>",
+        "Сброс на дефолт: <code>сброс</code>\n"
+        "\n"
+        "Сейчас шаблон выглядит так ↓",
         parse_mode="HTML",
+    )
+    await message.answer(
+        store.post_template,
+        parse_mode="HTML",
+        disable_web_page_preview=True,
     )
 
 
@@ -321,22 +338,24 @@ async def set_template(
 ) -> None:
     if not await _require_admin(message, settings):
         return
-    raw = (message.text or "").strip()
-    if not raw:
+    try:
+        raw = _template_html_from_message(message)
+    except ValueError:
         await message.answer("Пришли текст шаблона или <code>сброс</code>.", parse_mode="HTML")
         return
-    if raw.casefold() in {"сброс", "reset", "default"}:
-        raw = POST_TEMPLATE
     try:
         store.set_post_template(raw)
     except ValueError as exc:
         await message.answer(f"❌ {exc}")
         return
     await state.clear()
-    preview = html.escape(store.post_template)
     await message.answer(
-        "✅ Шаблон сохранён. Дальше посты пойдут в таком виде:\n"
-        f"<pre>{preview}</pre>",
+        "✅ Шаблон сохранён (премиум-эмодзи на месте). Так уйдёт в канал ↓",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+    await message.answer(
+        store.post_template,
         parse_mode="HTML",
+        disable_web_page_preview=True,
         reply_markup=admin_reply_keyboard(paused=poster.paused),
     )

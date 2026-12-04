@@ -67,3 +67,19 @@ def test_invalid_template_rejected(tmp_path: Path) -> None:
     store = WorkfeedStore.load(tmp_path / "wf.json")
     with pytest.raises(ValueError):
         store.set_post_template("bad {unknown_field}")
+
+
+def test_premium_emoji_html_template_roundtrip(tmp_path: Path) -> None:
+    store = WorkfeedStore.load(tmp_path / "wf.json")
+    custom = (
+        '💰 <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji> '
+        "ворк от {username} · {direction} · ${amount} · {time}"
+    )
+    store.set_post_template(custom)
+    reloaded = WorkfeedStore.load(tmp_path / "wf.json")
+    assert 'emoji-id="5368324170671202286"' in reloaded.post_template
+    text, _ = render_random_post(
+        username="@Taynodaro", amount=90, template=reloaded.post_template
+    )
+    assert 'emoji-id="5368324170671202286"' in text
+    assert "@Taynodaro" in text
