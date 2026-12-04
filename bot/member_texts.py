@@ -43,6 +43,7 @@ HELP_MENU = (
 )
 
 # Reply keyboard labels
+BTN_MENU = "📋 Меню"
 BTN_PROFILE = "👤 Профиль"
 BTN_DIRECTIONS = "📂 Направления"
 BTN_HELP = "📝 Помощь"
@@ -78,6 +79,7 @@ MENU_TEXT_KEYS: dict[str, tuple[str, str]] = {
 
 # Single-line button labels editable from admin (emoji + text).
 BUTTON_TEXT_KEYS: dict[str, tuple[str, str]] = {
+    "btn_menu": ("Кнопка: Меню (внизу чата)", BTN_MENU),
     "btn_profile": ("Кнопка: Профиль", BTN_PROFILE),
     "btn_directions": ("Кнопка: Направления", BTN_DIRECTIONS),
     "btn_help": ("Кнопка: Помощь", BTN_HELP),

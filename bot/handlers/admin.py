@@ -20,6 +20,7 @@ from bot.content_format import (
 )
 from bot.db import Application, ApplicationStore
 from bot.member_menu import member_menu_keyboard, nickname_from_application
+from bot.member_texts import BTN_MENU
 from bot.texts import is_button_key
 from bot.handlers.admin_members import show_members_home
 from bot.keyboards import (
@@ -36,6 +37,7 @@ from bot.keyboards import (
     applications_list_keyboard,
     apply_keyboard,
     cancel_edit_keyboard,
+    member_bottom_keyboard,
     remove_reply_keyboard,
     stage_message_actions_keyboard,
     stage_messages_keyboard,
@@ -373,6 +375,12 @@ async def admin_accept(
                 callback.bot,
                 user_id,
                 await store.list_stage_messages("accepted"),
+            )
+            menu_label = html_to_plain(await store.get_text("btn_menu")).strip() or BTN_MENU
+            await callback.bot.send_message(
+                user_id,
+                "📌 Кнопка «Меню» внизу всегда открывает ворк-меню.",
+                reply_markup=member_bottom_keyboard(menu_label),
             )
             await send_stage_messages(
                 callback.bot,

@@ -10,6 +10,7 @@ from bot import texts as default_texts
 from bot.button_utils import inline_button
 from bot.content_format import parse_button_label
 from bot.db import Application
+from bot.member_texts import BTN_MENU
 
 # Reply-keyboard labels for admins (shown under the chat input; can be hidden).
 BTN_ADMIN_PANEL = "🛠 Админ панель"
@@ -19,6 +20,9 @@ BTN_TEXTS = "📝 Тексты"
 BTN_MEMBERS = "👥 Участники"
 BTN_PREVIEW = "👁 Превью /start"
 BTN_HIDE_ADMIN = "🙈 Скрыть панель"
+
+# Persistent bottom button for accepted members — always reopens work menu.
+BTN_MEMBER_MENU = BTN_MENU
 
 
 def apply_keyboard(button_text: str | None = None) -> InlineKeyboardMarkup:
@@ -46,6 +50,18 @@ def admin_reply_keyboard() -> ReplyKeyboardMarkup:
 
 def remove_reply_keyboard() -> ReplyKeyboardRemove:
     return ReplyKeyboardRemove()
+
+
+def member_bottom_keyboard(menu_label: str | None = None) -> ReplyKeyboardMarkup:
+    """Always-visible bottom «Меню» for accepted members (no apply button)."""
+    label = (menu_label or BTN_MEMBER_MENU).strip() or BTN_MEMBER_MENU
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=label[:64])]],
+        resize_keyboard=True,
+        is_persistent=True,
+        one_time_keyboard=False,
+        input_field_placeholder="Меню GREEN PROJECT",
+    )
 
 
 def admin_menu_keyboard(pending_count: int) -> InlineKeyboardMarkup:

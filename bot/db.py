@@ -684,8 +684,11 @@ class ApplicationStore:
             )
 
     async def is_accepted_member(self, user_id: int) -> bool:
+        """Accepted application OR already in members table = work menu only."""
         app = await self.get_application(user_id)
-        return app is not None and app.status == "accepted"
+        if app is not None and app.status == "accepted":
+            return True
+        return await self.get_member(user_id) is not None
 
     async def list_members(self, *, limit: int = 40) -> list[Member]:
         async with aiosqlite.connect(self.path) as db:

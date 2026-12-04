@@ -39,6 +39,20 @@ async def _show_recruit_welcome(
     )
 
 
+async def _open_member_work_menu(
+    message: Message,
+    store: ApplicationStore,
+    user,
+) -> None:
+    app = await store.get_application(user.id)
+    nickname = nickname_from_application(
+        app.full_name if app else (user.first_name or "member"),
+        app.username if app else user.username,
+    )
+    await store.ensure_member(user_id=user.id, nickname=nickname)
+    await show_main_menu(message, store)
+
+
 @router.message(CommandStart())
 async def cmd_start(
     message: Message,
@@ -48,6 +62,16 @@ async def cmd_start(
 ) -> None:
     await state.clear()
     user = message.from_user
+
+    # Accepted members ALWAYS get work menu only — never «подать заявку».
+    # (Also covers admins who were accepted as members; use /admin for panel.)
+    if user and await store.is_accepted_member(user.id):
+        await _open_member_work_menu(message, store, user)
+        if settings.is_admin(user.id, user.username):
+            await message.answer(
+                "🛠 Админ-панель: /admin",
+            )
+        return
 
     if user and settings.is_admin(user.id, user.username):
         await _show_recruit_welcome(message, store)
@@ -61,16 +85,6 @@ async def cmd_start(
             "Вернуть панель: /admin",
             reply_markup=admin_reply_keyboard(),
         )
-        return
-
-    if user and await store.is_accepted_member(user.id):
-        app = await store.get_application(user.id)
-        nickname = nickname_from_application(
-            app.full_name if app else (user.first_name or "member"),
-            app.username if app else user.username,
-        )
-        await store.ensure_member(user_id=user.id, nickname=nickname)
-        await show_main_menu(message, store, clear_reply_keyboard=True)
         return
 
     # Rejected users can start over from the beginning.
@@ -105,6 +119,7 @@ async def on_apply(
     settings: Settings,
 ) -> None:
     user = callback.from_user
+    # Accepted members must never start the application form again.
     if user and await store.is_accepted_member(user.id):
         await callback.answer()
         if callback.message:

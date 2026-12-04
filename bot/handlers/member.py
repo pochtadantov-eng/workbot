@@ -5,9 +5,10 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.config import Settings
-from bot.content_format import answer_stage_messages
+from bot.content_format import answer_stage_messages, html_to_plain
 from bot.db import ApplicationStore
-from bot.keyboards import remove_reply_keyboard
+from bot.filters import ButtonText
+from bot.keyboards import BTN_MEMBER_MENU, member_bottom_keyboard
 from bot.member_menu import (
     directions_keyboard,
     help_keyboard,
@@ -39,18 +40,23 @@ async def _bot_username_from_callback(callback: CallbackQuery) -> str:
     return me.username or "GreenTM_bot"
 
 
+async def _menu_reply_label(store: ApplicationStore) -> str:
+    label = html_to_plain(await store.get_text("btn_menu")).strip()
+    return label or BTN_MEMBER_MENU
+
+
 async def show_main_menu(
     message: Message,
     store: ApplicationStore,
     *,
     clear_reply_keyboard: bool = False,
 ) -> None:
-    if clear_reply_keyboard:
-        # Telegram needs a real message to drop an old bottom reply keyboard.
-        await message.answer(
-            "📌 Меню теперь под сообщением.",
-            reply_markup=remove_reply_keyboard(),
-        )
+    del clear_reply_keyboard  # kept for call-site compatibility
+    # Persistent bottom «Меню» — accepted members always reopen work menu from here.
+    await message.answer(
+        "📌 Кнопка «Меню» внизу всегда открывает ворк-меню.",
+        reply_markup=member_bottom_keyboard(await _menu_reply_label(store)),
+    )
     await answer_stage_messages(
         message,
         await store.list_stage_messages("main_menu"),
@@ -251,3 +257,19 @@ async def back_to_menu(
     await callback.answer()
     if callback.message:
         await show_main_menu(callback.message, store)
+
+
+@router.message(ButtonText("btn_menu"))
+@router.message(F.text == BTN_MEMBER_MENU)
+async def reply_open_menu(
+    message: Message,
+    state: FSMContext,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    """Bottom «Меню» reply button — always reopens work menu for members."""
+    user = message.from_user
+    if not await _require_member_user(user, store, settings):
+        return
+    await state.clear()
+    await show_main_menu(message, store)

@@ -54,11 +54,32 @@ async def test_member_keyboard_uses_editable_labels(tmp_path: Path) -> None:
     icons = [
         btn.icon_custom_emoji_id for row in keyboard.inline_keyboard for btn in row
     ]
+    assert "📋 Меню" in labels
     assert "💚 Мой профиль" in labels
     assert "Направления" in labels
     assert "5010356285980280127" in icons
+    assert "member:menu" in callbacks
     assert "member:profile" in callbacks
     assert "member:directions" in callbacks
+
+
+@pytest.mark.asyncio
+async def test_accepted_or_member_row_unlocks_work_menu(tmp_path: Path) -> None:
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+    assert await store.is_accepted_member(99) is False
+    await store.ensure_member(user_id=99, nickname="Worker")
+    assert await store.is_accepted_member(99) is True
+
+    await store.save_application(
+        user_id=100,
+        username="u",
+        full_name="User",
+        source="",
+        answers="1\n2\n3",
+    )
+    await store.set_status(100, "accepted")
+    assert await store.is_accepted_member(100) is True
 
 
 def test_admin_keyboard_is_not_persistent() -> None:
@@ -69,3 +90,12 @@ def test_admin_keyboard_is_not_persistent() -> None:
     labels = [btn.text for row in keyboard.keyboard for btn in row]
     assert BTN_HIDE_ADMIN in labels
     assert BTN_MEMBERS in labels
+
+
+def test_member_bottom_menu_keyboard_is_persistent() -> None:
+    from bot.keyboards import BTN_MEMBER_MENU, member_bottom_keyboard
+
+    keyboard = member_bottom_keyboard()
+    assert keyboard.is_persistent is True
+    labels = [btn.text for row in keyboard.keyboard for btn in row]
+    assert labels == [BTN_MEMBER_MENU]
