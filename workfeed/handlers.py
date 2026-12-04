@@ -201,10 +201,10 @@ async def ask_default_limits(
     await state.set_state(WorkfeedSettings.waiting_default_limits)
     await message.answer(
         "📊 Лимиты по умолчанию на юзернейм за день: "
-        f"<b>{store.default_limits.min_rub}–{store.default_limits.max_rub} ₽</b>.\n"
+        f"<b>{store.default_limits.min_usd}–{store.default_limits.max_usd} $</b>.\n"
         "\n"
-        "Пришли мин и макс сумму в рублях за день.\n"
-        "Пример: <code>1 3</code>",
+        "Пришли мин и макс сумму в долларах за день.\n"
+        "Пример: <code>100 800</code>",
         parse_mode="HTML",
     )
 
@@ -227,8 +227,8 @@ async def set_default_limits(
     store.set_default_limits(lo, hi)
     await state.clear()
     await message.answer(
-        f"✅ Лимиты по умолчанию: {store.default_limits.min_rub}–"
-        f"{store.default_limits.max_rub} ₽/день на человека.",
+        f"✅ Лимиты по умолчанию: {store.default_limits.min_usd}–"
+        f"{store.default_limits.max_usd} $/день на человека.",
         reply_markup=admin_reply_keyboard(paused=poster.paused),
     )
 
@@ -244,7 +244,7 @@ async def ask_user_limits(
     await message.answer(
         "👤 Лимит для конкретного юзернейма.\n"
         "Формат: <code>@username мин макс</code>\n"
-        "Пример: <code>@Taynodaro 5000 50000</code>",
+        "Пример: <code>@Taynodaro 100 800</code>",
         parse_mode="HTML",
     )
 
@@ -276,6 +276,6 @@ async def set_user_limits(
     await state.clear()
     await message.answer(
         f"✅ {username if username.startswith('@') else '@'+username}: "
-        f"{lim.min_rub}–{lim.max_rub} ₽/день.",
+        f"{lim.min_usd}–{lim.max_usd} $/день.",
         reply_markup=admin_reply_keyboard(paused=poster.paused),
     )

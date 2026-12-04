@@ -66,7 +66,7 @@ class AutoPoster:
         picked = self.pick_username_and_amount()
         if picked is None:
             raise RuntimeError(
-                "Сегодня все юзернеймы уже на максимуме ₽. "
+                "Сегодня все юзернеймы уже на максимуме $. "
                 "Подними лимиты или подожди завтра."
             )
         username, amount = picked
@@ -79,7 +79,7 @@ class AutoPoster:
         )
         self.store.record_amount(username, amount_int)
         log.info(
-            "Published %s ₽ for %s to %s",
+            "Published $%s for %s to %s",
             amount_int,
             username,
             self.settings.channel_id,

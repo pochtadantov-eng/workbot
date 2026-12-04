@@ -93,8 +93,8 @@ def load_settings() -> Settings:
     if interval_max < interval_min:
         interval_min, interval_max = interval_max, interval_min
 
-    daily_min = max(0, _parse_int(os.getenv("WORKFEED_DAILY_MIN", ""), 5000))
-    daily_max = max(0, _parse_int(os.getenv("WORKFEED_DAILY_MAX", ""), 40000))
+    daily_min = max(0, _parse_int(os.getenv("WORKFEED_DAILY_MIN", ""), 100))
+    daily_max = max(0, _parse_int(os.getenv("WORKFEED_DAILY_MAX", ""), 800))
     if daily_max < daily_min:
         daily_min, daily_max = daily_max, daily_min
 
