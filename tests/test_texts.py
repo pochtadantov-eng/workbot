@@ -21,3 +21,13 @@ def test_already_submitted_copy() -> None:
 
 def test_success_copy() -> None:
     assert "Заявка успешно отправлена" in texts.APPLICATION_SUCCESS
+
+
+def test_button_keys_are_editable() -> None:
+    assert texts.is_button_key("apply_button")
+    assert texts.is_button_key("btn_profile")
+    assert texts.is_button_key("btn_dir_heleket")
+    assert texts.is_button_key("btn_contact_papanya")
+    assert not texts.is_button_key("welcome")
+    assert "btn_profile" in texts.TEXT_KEYS
+    assert texts.TEXT_KEYS["btn_profile"][1] == "👤 Профиль"

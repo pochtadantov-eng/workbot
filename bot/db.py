@@ -34,6 +34,15 @@ class Member:
     ref_code: str
 
 
+@dataclass(frozen=True, slots=True)
+class TopUp:
+    id: int
+    user_id: int
+    title: str
+    amount: float
+    created_at: str
+
+
 class ApplicationStore:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -122,6 +131,24 @@ class ApplicationStore:
             )
             await db.execute(
                 """
+                CREATE TABLE IF NOT EXISTS member_topups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id) REFERENCES members(user_id)
+                )
+                """
+            )
+            await db.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_member_topups_user
+                ON member_topups (user_id, id DESC)
+                """
+            )
+            await db.execute(
+                """
                 CREATE TABLE IF NOT EXISTS bot_links (
                     key TEXT PRIMARY KEY,
                     url TEXT NOT NULL
@@ -195,6 +222,52 @@ class ApplicationStore:
                     """,
                     (key, value, media_type, media_file_id),
                 )
+
+            # Normalize profile caption to placeholders (keep media file_id).
+            profile_rows = await (
+                await db.execute(
+                    """
+                    SELECT id, value, media_type, media_file_id FROM bot_stage_messages
+                    WHERE stage_key = 'profile'
+                    ORDER BY position ASC, id ASC
+                    """
+                )
+            ).fetchall()
+            if profile_rows:
+                first_id = int(profile_rows[0][0])
+                first_value = str(profile_rows[0][1] or "")
+                media_type = profile_rows[0][2]
+                media_file_id = profile_rows[0][3]
+                needs_reset = (
+                    "{nickname}" not in first_value
+                    or "{user_id}" not in first_value
+                    or "{earned}" not in first_value
+                    or "{topups}" not in first_value
+                    or "{ref_link}" not in first_value
+                )
+                if needs_reset:
+                    from bot.member_texts import PROFILE_TEMPLATE
+
+                    patched = PROFILE_TEMPLATE
+                    await db.execute(
+                        """
+                        UPDATE bot_stage_messages
+                        SET value = ?, media_type = ?, media_file_id = ?
+                        WHERE id = ?
+                        """,
+                        (patched, media_type, media_file_id, first_id),
+                    )
+                    await db.execute(
+                        """
+                        INSERT INTO bot_texts (key, value, media_type, media_file_id)
+                        VALUES ('profile', ?, ?, ?)
+                        ON CONFLICT(key) DO UPDATE SET
+                            value = excluded.value,
+                            media_type = excluded.media_type,
+                            media_file_id = excluded.media_file_id
+                        """,
+                        (patched, media_type, media_file_id),
+                    )
 
             await db.commit()
 
@@ -611,8 +684,174 @@ class ApplicationStore:
             )
 
     async def is_accepted_member(self, user_id: int) -> bool:
+        """Accepted application OR already in members table = work menu only."""
         app = await self.get_application(user_id)
-        return app is not None and app.status == "accepted"
+        if app is not None and app.status == "accepted":
+            return True
+        return await self.get_member(user_id) is not None
+
+    async def list_members(self, *, limit: int = 40) -> list[Member]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT user_id, nickname, joined_at, earned, percent, ref_code
+                FROM members
+                ORDER BY joined_at DESC, user_id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = await cursor.fetchall()
+        return [
+            Member(
+                user_id=int(row["user_id"]),
+                nickname=str(row["nickname"]),
+                joined_at=str(row["joined_at"]),
+                earned=float(row["earned"]),
+                percent=float(row["percent"]),
+                ref_code=str(row["ref_code"]),
+            )
+            for row in rows
+        ]
+
+    async def find_member(self, query: str) -> Member | None:
+        raw = (query or "").strip()
+        if not raw:
+            return None
+        if raw.startswith("@"):
+            username = raw[1:].strip().lower()
+            async with aiosqlite.connect(self.path) as db:
+                db.row_factory = aiosqlite.Row
+                cursor = await db.execute(
+                    """
+                    SELECT m.user_id, m.nickname, m.joined_at, m.earned, m.percent, m.ref_code
+                    FROM members m
+                    LEFT JOIN applications a ON a.user_id = m.user_id
+                    WHERE lower(m.nickname) = ?
+                       OR lower(COALESCE(a.username, '')) = ?
+                    LIMIT 1
+                    """,
+                    (username, username),
+                )
+                row = await cursor.fetchone()
+            if row is None:
+                return None
+            return Member(
+                user_id=int(row["user_id"]),
+                nickname=str(row["nickname"]),
+                joined_at=str(row["joined_at"]),
+                earned=float(row["earned"]),
+                percent=float(row["percent"]),
+                ref_code=str(row["ref_code"]),
+            )
+        if raw.isdigit():
+            return await self.get_member(int(raw))
+        # nickname search
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT user_id, nickname, joined_at, earned, percent, ref_code
+                FROM members
+                WHERE lower(nickname) = lower(?)
+                LIMIT 1
+                """,
+                (raw,),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return Member(
+            user_id=int(row["user_id"]),
+            nickname=str(row["nickname"]),
+            joined_at=str(row["joined_at"]),
+            earned=float(row["earned"]),
+            percent=float(row["percent"]),
+            ref_code=str(row["ref_code"]),
+        )
+
+    async def set_member_earned(self, user_id: int, earned: float) -> Member | None:
+        earned = max(0.0, float(earned))
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "UPDATE members SET earned = ? WHERE user_id = ?",
+                (earned, user_id),
+            )
+            await db.commit()
+        return await self.get_member(user_id)
+
+    async def set_member_percent(self, user_id: int, percent: float) -> Member | None:
+        percent = max(0.0, min(100.0, float(percent)))
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "UPDATE members SET percent = ? WHERE user_id = ?",
+                (percent, user_id),
+            )
+            await db.commit()
+        return await self.get_member(user_id)
+
+    async def list_topups(self, user_id: int) -> list[TopUp]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                """
+                SELECT id, user_id, title, amount, created_at
+                FROM member_topups
+                WHERE user_id = ?
+                ORDER BY id DESC
+                """,
+                (user_id,),
+            )
+            rows = await cursor.fetchall()
+        return [
+            TopUp(
+                id=int(row["id"]),
+                user_id=int(row["user_id"]),
+                title=str(row["title"]),
+                amount=float(row["amount"]),
+                created_at=str(row["created_at"]),
+            )
+            for row in rows
+        ]
+
+    async def add_topup(
+        self, user_id: int, *, title: str, amount: float
+    ) -> TopUp:
+        title = (title or "Ворк").strip()[:64] or "Ворк"
+        amount = float(amount)
+        created_at = datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M")
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """
+                INSERT INTO member_topups (user_id, title, amount, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (user_id, title, amount, created_at),
+            )
+            await db.commit()
+            topup_id = int(cursor.lastrowid)
+        return TopUp(
+            id=topup_id,
+            user_id=user_id,
+            title=title,
+            amount=amount,
+            created_at=created_at,
+        )
+
+    async def delete_topup(self, topup_id: int) -> int | None:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT user_id FROM member_topups WHERE id = ?",
+                (topup_id,),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            user_id = int(row[0])
+            await db.execute("DELETE FROM member_topups WHERE id = ?", (topup_id,))
+            await db.commit()
+        return user_id
 
     async def get_link(self, key: str) -> str:
         async with aiosqlite.connect(self.path) as db:

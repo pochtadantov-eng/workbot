@@ -7,22 +7,28 @@ from aiogram.types import (
 )
 
 from bot import texts as default_texts
+from bot.button_utils import inline_button
+from bot.content_format import parse_button_label
 from bot.db import Application
+from bot.member_texts import BTN_MENU
 
-# Persistent reply-keyboard labels for admins (shown under the chat input).
+# Reply-keyboard labels for admins (shown under the chat input; can be hidden).
 BTN_ADMIN_PANEL = "🛠 Админ панель"
 BTN_PENDING = "📥 Заявки"
 BTN_ALL = "📋 Все заявки"
 BTN_TEXTS = "📝 Тексты"
+BTN_MEMBERS = "👥 Участники"
 BTN_PREVIEW = "👁 Превью /start"
+BTN_HIDE_ADMIN = "🙈 Скрыть панель"
+
+# Persistent bottom button for accepted members — always reopens work menu.
+BTN_MEMBER_MENU = BTN_MENU
 
 
 def apply_keyboard(button_text: str | None = None) -> InlineKeyboardMarkup:
-    label = button_text or default_texts.APPLY_BUTTON
+    label = parse_button_label(button_text or default_texts.APPLY_BUTTON)
     return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=label, callback_data="apply")]
-        ]
+        inline_keyboard=[[inline_button(label, callback_data="apply")]]
     )
 
 
@@ -31,16 +37,38 @@ def admin_reply_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text=BTN_ADMIN_PANEL)],
             [KeyboardButton(text=BTN_PENDING), KeyboardButton(text=BTN_ALL)],
-            [KeyboardButton(text=BTN_TEXTS), KeyboardButton(text=BTN_PREVIEW)],
+            [KeyboardButton(text=BTN_TEXTS), KeyboardButton(text=BTN_MEMBERS)],
+            [KeyboardButton(text=BTN_PREVIEW), KeyboardButton(text=BTN_HIDE_ADMIN)],
         ],
         resize_keyboard=True,
-        is_persistent=True,
+        # Not persistent: Telegram lets you swipe/collapse the keyboard.
+        is_persistent=False,
+        one_time_keyboard=False,
         input_field_placeholder="Админ-панель GREEN PROJECT",
     )
 
 
 def remove_reply_keyboard() -> ReplyKeyboardRemove:
     return ReplyKeyboardRemove()
+
+
+def member_bottom_keyboard(
+    menu_label: str | None = None,
+    *,
+    include_admin: bool = False,
+) -> ReplyKeyboardMarkup:
+    """Bottom reply keys for members. Admins also get «Админ панель»."""
+    label = (menu_label or BTN_MEMBER_MENU).strip() or BTN_MEMBER_MENU
+    rows: list[list[KeyboardButton]] = [[KeyboardButton(text=label[:64])]]
+    if include_admin:
+        rows.append([KeyboardButton(text=BTN_ADMIN_PANEL)])
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
+        resize_keyboard=True,
+        is_persistent=True,
+        one_time_keyboard=False,
+        input_field_placeholder="Меню GREEN PROJECT",
+    )
 
 
 def admin_menu_keyboard(pending_count: int) -> InlineKeyboardMarkup:
@@ -53,9 +81,101 @@ def admin_menu_keyboard(pending_count: int) -> InlineKeyboardMarkup:
                 )
             ],
             [InlineKeyboardButton(text="📝 Тексты бота", callback_data="admin:texts")],
+            [
+                InlineKeyboardButton(
+                    text="🏆 Топ-воркеры (неделя)",
+                    callback_data="admin:edit:top_workers",
+                )
+            ],
+            [InlineKeyboardButton(text="👥 Участники / баланс", callback_data="admin:members")],
             [InlineKeyboardButton(text="📋 Все заявки", callback_data="admin:apps:all")],
         ]
     )
+
+
+def members_list_keyboard(members: list) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for member in members[:30]:
+        label = f"{member.nickname} · {member.earned:.1f}$ · {member.user_id}"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label[:64],
+                    callback_data=f"admin:member:{member.user_id}",
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🔎 Найти по ID/@username",
+                callback_data="admin:member:find",
+            )
+        ]
+    )
+    rows.append([InlineKeyboardButton(text="⬅️ Админка", callback_data="admin:home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def member_manage_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="💵 Заработано $",
+                    callback_data=f"admin:memearn:{user_id}",
+                ),
+                InlineKeyboardButton(
+                    text="📈 Процент",
+                    callback_data=f"admin:mempct:{user_id}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="➕ Пополнение ворка",
+                    callback_data=f"admin:memtopup:{user_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="💳 Список пополнений",
+                    callback_data=f"admin:memtops:{user_id}",
+                )
+            ],
+            [InlineKeyboardButton(text="⬅️ К участникам", callback_data="admin:members")],
+        ]
+    )
+
+
+def topups_manage_keyboard(user_id: int, topups: list) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in topups[:20]:
+        label = f"🗑 {item.title} {item.amount:.1f}$"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label[:64],
+                    callback_data=f"admin:deltop:{item.id}",
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ Добавить",
+                callback_data=f"admin:memtopup:{user_id}",
+            )
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="⬅️ К участнику",
+                callback_data=f"admin:member:{user_id}",
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def texts_menu_keyboard() -> InlineKeyboardMarkup:
@@ -114,6 +234,8 @@ def cancel_edit_keyboard(back_callback: str = "admin:texts") -> InlineKeyboardMa
 
 
 def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
+    from bot.texts import is_button_key
+
     rows: list[list[InlineKeyboardButton]] = []
     for index, item in enumerate(messages, start=1):
         mark = "🖼" if getattr(item, "has_media", False) else "💬"
@@ -133,15 +255,15 @@ def stage_messages_keyboard(key: str, messages: list) -> InlineKeyboardMarkup:
                 )
             ]
         )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="➕ Добавить сообщение",
-                callback_data=f"admin:add:{key}",
-            )
-        ]
-    )
-    if key != "apply_button":
+    if not is_button_key(key):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="➕ Добавить сообщение",
+                    callback_data=f"admin:add:{key}",
+                )
+            ]
+        )
         rows.append(
             [
                 InlineKeyboardButton(
