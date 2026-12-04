@@ -62,9 +62,10 @@ async def test_member_keyboard_uses_editable_labels(tmp_path: Path) -> None:
 
 
 def test_admin_keyboard_is_not_persistent() -> None:
-    from bot.keyboards import BTN_HIDE_ADMIN, admin_reply_keyboard
+    from bot.keyboards import BTN_HIDE_ADMIN, BTN_MEMBERS, admin_reply_keyboard
 
     keyboard = admin_reply_keyboard()
     assert keyboard.is_persistent is False
     labels = [btn.text for row in keyboard.keyboard for btn in row]
     assert BTN_HIDE_ADMIN in labels
+    assert BTN_MEMBERS in labels

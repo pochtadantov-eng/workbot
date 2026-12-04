@@ -21,10 +21,12 @@ from bot.content_format import (
 from bot.db import Application, ApplicationStore
 from bot.member_menu import member_menu_keyboard, nickname_from_application
 from bot.texts import is_button_key
+from bot.handlers.admin_members import show_members_home
 from bot.keyboards import (
     BTN_ADMIN_PANEL,
     BTN_ALL,
     BTN_HIDE_ADMIN,
+    BTN_MEMBERS,
     BTN_PENDING,
     BTN_PREVIEW,
     BTN_TEXTS,
@@ -48,6 +50,7 @@ ADMIN_REPLY_BUTTONS = {
     BTN_PENDING,
     BTN_ALL,
     BTN_TEXTS,
+    BTN_MEMBERS,
     BTN_PREVIEW,
     BTN_HIDE_ADMIN,
 }
@@ -88,6 +91,8 @@ async def _dispatch_admin_reply_button(
         await _show_apps_list(message, store, only_pending=False)
     elif plain == BTN_TEXTS:
         await _show_texts_menu(message)
+    elif plain == BTN_MEMBERS:
+        await show_members_home(message, store)
     elif plain == BTN_PREVIEW:
         welcome = await store.list_stage_messages("welcome")
         button = await store.get_text("apply_button")

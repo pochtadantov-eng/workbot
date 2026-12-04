@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.config import Settings
 from bot.content_format import answer_stage_messages
@@ -16,6 +16,7 @@ from bot.member_menu import (
     profile_stage_messages,
     share_profile_url,
 )
+from bot.profile_card import download_user_avatar, render_profile_card
 
 router = Router(name="member")
 
@@ -116,13 +117,29 @@ async def open_profile(
     member = await _ensure_member_record(user, store)
     username = await _bot_username_from_callback(callback)
     ref_link = f"https://t.me/{username}?start={member.ref_code}"
-    await answer_stage_messages(
-        callback.message,
-        await profile_stage_messages(store, member, username),
+    topups = await store.list_topups(member.user_id)
+
+    avatar = None
+    if callback.bot is not None:
+        avatar = await download_user_avatar(callback.bot, member.user_id)
+    card_png = render_profile_card(member, avatar_bytes=avatar, topups=topups)
+    photo = BufferedInputFile(card_png, filename=f"profile_{member.user_id}.png")
+
+    messages = await profile_stage_messages(
+        store, member, username, topups=topups
+    )
+    caption = (messages[0].text if messages else "")[:1024]
+    await callback.message.answer_photo(
+        photo,
+        caption=caption,
+        parse_mode="HTML",
         reply_markup=await profile_keyboard(
             store, share_profile_url(ref_link, member.nickname)
         ),
     )
+    # Extra profile stage texts (if admin added more than one), without media.
+    if len(messages) > 1:
+        await answer_stage_messages(callback.message, messages[1:])
 
 
 @router.callback_query(F.data == "member:directions")

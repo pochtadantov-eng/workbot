@@ -6,7 +6,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from bot.button_utils import inline_button
 from bot.content_format import StageContent, html_to_plain, parse_button_label
-from bot.db import ApplicationStore, Member
+from bot.db import ApplicationStore, Member, TopUp
 from bot.member_texts import CONTACTS, DIRECTIONS
 
 
@@ -82,16 +82,38 @@ async def help_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def render_profile_text(template: str, member: Member, bot_username: str) -> str:
+def format_topups_text(topups: list[TopUp]) -> str:
+    if not topups:
+        return "пока нет"
+    lines = [f"• {item.title} — {item.amount:.1f}$ ({item.created_at})" for item in topups]
+    return "\n".join(lines)
+
+
+def render_profile_text(
+    template: str,
+    member: Member,
+    bot_username: str,
+    *,
+    topups: list[TopUp] | None = None,
+) -> str:
     ref_link = f"https://t.me/{bot_username}?start={member.ref_code}"
-    return template.format(
-        nickname=member.nickname,
-        user_id=member.user_id,
-        joined_at=member.joined_at,
-        earned=f"{member.earned:.1f}",
-        percent=f"{member.percent:.0f}",
-        ref_link=ref_link,
-    )
+    values = {
+        "nickname": member.nickname,
+        "user_id": member.user_id,
+        "joined_at": member.joined_at,
+        "earned": f"{member.earned:.1f}",
+        "percent": f"{member.percent:.0f}",
+        "topups": format_topups_text(topups or []),
+        "ref_link": ref_link,
+    }
+    try:
+        return template.format(**values)
+    except KeyError:
+        # Older custom templates may omit newer placeholders.
+        safe = template
+        for key, value in values.items():
+            safe = safe.replace("{" + key + "}", str(value))
+        return safe
 
 
 def share_profile_url(ref_link: str, nickname: str) -> str:
@@ -108,16 +130,23 @@ async def profile_stage_messages(
     store: ApplicationStore,
     member: Member,
     bot_username: str,
+    *,
+    topups: list[TopUp] | None = None,
 ) -> list[StageContent]:
+    if topups is None:
+        topups = await store.list_topups(member.user_id)
     messages = await store.list_stage_messages("profile")
     rendered: list[StageContent] = []
     for item in messages:
         rendered.append(
             StageContent(
                 key=item.key,
-                text=render_profile_text(item.text, member, bot_username),
-                media_type=item.media_type,
-                media_file_id=item.media_file_id,
+                # Dynamic profile card owns the photo; keep only caption/text here.
+                text=render_profile_text(
+                    item.text, member, bot_username, topups=topups
+                ),
+                media_type=None,
+                media_file_id=None,
                 message_id=item.message_id,
                 position=item.position,
                 delay_after_sec=item.delay_after_sec,
