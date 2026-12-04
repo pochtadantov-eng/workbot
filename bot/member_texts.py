@@ -69,9 +69,7 @@ BTN_OPEN_GROUP = "Перейти в группу"
 DIRECTIONS = (
     ("heleket", "Heleket REF"),
     ("xrocket", "XROCKET | Cryptobot"),
-    ("binance", "Binance"),
     ("yandex", "Яндекс"),
-    ("mining", "Майнинг"),
 )
 
 CONTACTS = (
@@ -120,9 +118,7 @@ DEFAULT_LINKS: dict[str, str] = {
     "group": "https://t.me/",
     "dir_heleket": "https://t.me/",
     "dir_xrocket": "https://t.me/",
-    "dir_binance": "https://t.me/",
     "dir_yandex": "https://t.me/",
-    "dir_mining": "https://t.me/",
     "contact_papanya": "https://t.me/",
     "contact_curator": "https://t.me/",
     "contact_vbiver": "https://t.me/",
