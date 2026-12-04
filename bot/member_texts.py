@@ -119,7 +119,7 @@ DEFAULT_LINKS: dict[str, str] = {
     "dir_heleket": "https://t.me/",
     "dir_xrocket": "https://t.me/",
     "dir_yandex": "https://t.me/",
-    "contact_papanya": "https://t.me/",
-    "contact_curator": "https://t.me/",
+    "contact_papanya": "https://t.me/kopimastera",
+    "contact_curator": "https://t.me/Taynodaro",
     "contact_vbiver": "https://t.me/",
 }
