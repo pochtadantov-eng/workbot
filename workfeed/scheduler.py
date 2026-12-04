@@ -9,14 +9,14 @@ from aiogram import Bot
 
 from workfeed.config import Settings
 from workfeed.store import WorkfeedStore
-from workfeed.templates import load_usernames, render_random_post
+from workfeed.templates import AMOUNT_CHOICES, load_usernames, render_random_post
 
 log = logging.getLogger(__name__)
 
 
 @dataclass
 class AutoPoster:
-    """Background loop: same template, random fields within daily username caps."""
+    """Background loop: same template, amounts in ₽ within daily username caps."""
 
     settings: Settings
     store: WorkfeedStore
@@ -49,29 +49,41 @@ class AutoPoster:
         if self._task and not self._task.done():
             self._task.cancel()
 
-    def pick_username(self) -> str | None:
+    def pick_username_and_amount(self) -> tuple[str, int] | None:
         pool = load_usernames()
-        eligible = self.store.eligible_usernames(pool)
+        smallest = min(AMOUNT_CHOICES)
+        eligible = self.store.eligible_usernames(pool, min_amount=smallest)
         if not eligible:
             return None
-        return random.choice(eligible)
+        username = random.choice(eligible)
+        room = self.store.room_today(username)
+        choices = [a for a in AMOUNT_CHOICES if a <= room]
+        if not choices:
+            return None
+        return username, random.choice(choices)
 
     async def publish_once(self, bot: Bot) -> str:
-        username = self.pick_username()
-        if username is None:
+        picked = self.pick_username_and_amount()
+        if picked is None:
             raise RuntimeError(
-                "Сегодня все юзернеймы уже на максимуме профитов. "
+                "Сегодня все юзернеймы уже на максимуме ₽. "
                 "Подними лимиты или подожди завтра."
             )
-        text = render_random_post(username=username)
+        username, amount = picked
+        text, amount_int = render_random_post(username=username, amount=amount)
         await bot.send_message(
             self.settings.channel_id,
             text,
             parse_mode="HTML",
             disable_web_page_preview=True,
         )
-        self.store.record_post(username)
-        log.info("Published work post for %s to %s", username, self.settings.channel_id)
+        self.store.record_amount(username, amount_int)
+        log.info(
+            "Published %s ₽ for %s to %s",
+            amount_int,
+            username,
+            self.settings.channel_id,
+        )
         return text
 
     async def _loop(self, bot: Bot) -> None:

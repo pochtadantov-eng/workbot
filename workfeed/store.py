@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -20,8 +20,10 @@ def _norm_user(username: str) -> str:
 
 @dataclass
 class UserDayLimits:
-    min_posts: int = 1
-    max_posts: int = 3
+    """Daily profit caps in rubles for one username."""
+
+    min_rub: int = 5_000
+    max_rub: int = 40_000
 
 
 @dataclass
@@ -32,10 +34,9 @@ class WorkfeedStore:
     interval_min_minutes: int = 40
     interval_max_minutes: int = 90
     default_limits: UserDayLimits = field(default_factory=UserDayLimits)
-    # per-username overrides
     user_limits: dict[str, UserDayLimits] = field(default_factory=dict)
-    # date -> username -> count
-    daily_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    # date -> username -> rubles posted today
+    daily_amounts: dict[str, dict[str, int]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @classmethod
@@ -45,8 +46,8 @@ class WorkfeedStore:
         *,
         interval_min_minutes: int = 40,
         interval_max_minutes: int = 90,
-        default_min: int = 1,
-        default_max: int = 3,
+        default_min: int = 5_000,
+        default_max: int = 40_000,
     ) -> WorkfeedStore:
         store = cls(
             path=path,
@@ -63,23 +64,44 @@ class WorkfeedStore:
                 raw.get("interval_max_minutes", store.interval_max_minutes)
             )
             d = raw.get("default_limits") or {}
+            # migrate old post-count keys if present
             store.default_limits = UserDayLimits(
-                min_posts=int(d.get("min_posts", default_min)),
-                max_posts=int(d.get("max_posts", default_max)),
+                min_rub=int(
+                    d.get("min_rub", d.get("min_posts", default_min))
+                    if "min_rub" in d or "min_posts" not in d
+                    else default_min
+                ),
+                max_rub=int(
+                    d.get("max_rub", d.get("max_posts", default_max))
+                    if "max_rub" in d or "max_posts" not in d
+                    else default_max
+                ),
             )
-            store.user_limits = {
-                _norm_user(k): UserDayLimits(
-                    min_posts=int(v.get("min_posts", default_min)),
-                    max_posts=int(v.get("max_posts", default_max)),
+            # If only old post counts existed (tiny numbers), reset to rub defaults.
+            if store.default_limits.max_rub <= 50:
+                store.default_limits = UserDayLimits(default_min, default_max)
+
+            user_limits: dict[str, UserDayLimits] = {}
+            for k, v in (raw.get("user_limits") or {}).items():
+                lim = UserDayLimits(
+                    min_rub=int(v.get("min_rub", v.get("min_posts", default_min))),
+                    max_rub=int(v.get("max_rub", v.get("max_posts", default_max))),
                 )
-                for k, v in (raw.get("user_limits") or {}).items()
-            }
-            store.daily_counts = {
-                str(day): { _norm_user(u): int(c) for u, c in users.items() }
-                for day, users in (raw.get("daily_counts") or {}).items()
+                if lim.max_rub <= 50:
+                    lim = UserDayLimits(default_min, default_max)
+                user_limits[_norm_user(k)] = lim
+            store.user_limits = user_limits
+
+            amounts = raw.get("daily_amounts") or {}
+            # drop obsolete daily_counts from old version
+            store.daily_amounts = {
+                str(day): {_norm_user(u): int(c) for u, c in users.items()}
+                for day, users in amounts.items()
             }
         store._normalize_interval()
         store._normalize_limits(store.default_limits)
+        for lim in store.user_limits.values():
+            store._normalize_limits(lim)
         store.save()
         return store
 
@@ -93,10 +115,10 @@ class WorkfeedStore:
             )
 
     def _normalize_limits(self, limits: UserDayLimits) -> None:
-        limits.min_posts = max(0, int(limits.min_posts))
-        limits.max_posts = max(0, int(limits.max_posts))
-        if limits.max_posts < limits.min_posts:
-            limits.min_posts, limits.max_posts = limits.max_posts, limits.min_posts
+        limits.min_rub = max(0, int(limits.min_rub))
+        limits.max_rub = max(0, int(limits.max_rub))
+        if limits.max_rub < limits.min_rub:
+            limits.min_rub, limits.max_rub = limits.max_rub, limits.min_rub
 
     def save(self) -> None:
         with self._lock:
@@ -106,7 +128,7 @@ class WorkfeedStore:
                 "interval_max_minutes": self.interval_max_minutes,
                 "default_limits": asdict(self.default_limits),
                 "user_limits": {k: asdict(v) for k, v in self.user_limits.items()},
-                "daily_counts": self.daily_counts,
+                "daily_amounts": self.daily_amounts,
             }
             self.path.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -119,52 +141,60 @@ class WorkfeedStore:
         self._normalize_interval()
         self.save()
 
-    def set_default_limits(self, min_posts: int, max_posts: int) -> None:
-        self.default_limits = UserDayLimits(min_posts, max_posts)
+    def set_default_limits(self, min_rub: int, max_rub: int) -> None:
+        self.default_limits = UserDayLimits(min_rub, max_rub)
         self._normalize_limits(self.default_limits)
         self.save()
 
-    def set_user_limits(self, username: str, min_posts: int, max_posts: int) -> None:
+    def set_user_limits(self, username: str, min_rub: int, max_rub: int) -> None:
         key = _norm_user(username)
-        limits = UserDayLimits(min_posts, max_posts)
+        limits = UserDayLimits(min_rub, max_rub)
         self._normalize_limits(limits)
         self.user_limits[key] = limits
         self.save()
 
     def limits_for(self, username: str) -> UserDayLimits:
-        key = _norm_user(username)
-        return self.user_limits.get(key, self.default_limits)
+        return self.user_limits.get(_norm_user(username), self.default_limits)
 
     def _prune_old_days(self) -> None:
         today = _today()
-        # keep today only
-        self.daily_counts = {today: self.daily_counts.get(today, {})}
+        self.daily_amounts = {today: self.daily_amounts.get(today, {})}
 
-    def count_today(self, username: str) -> int:
+    def amount_today(self, username: str) -> int:
         self._prune_old_days()
-        return int(self.daily_counts.get(_today(), {}).get(_norm_user(username), 0))
+        return int(self.daily_amounts.get(_today(), {}).get(_norm_user(username), 0))
 
-    def record_post(self, username: str) -> int:
+    def record_amount(self, username: str, amount_rub: int) -> int:
         self._prune_old_days()
         today = _today()
-        day = self.daily_counts.setdefault(today, {})
+        day = self.daily_amounts.setdefault(today, {})
         key = _norm_user(username)
-        day[key] = int(day.get(key, 0)) + 1
+        day[key] = int(day.get(key, 0)) + int(amount_rub)
         self.save()
         return day[key]
 
-    def eligible_usernames(self, pool: tuple[str, ...] | list[str]) -> list[str]:
-        """Users still under daily max. Prefer those below daily min."""
+    def room_today(self, username: str) -> int:
+        limits = self.limits_for(username)
+        return max(0, limits.max_rub - self.amount_today(username))
+
+    def eligible_usernames(
+        self,
+        pool: tuple[str, ...] | list[str],
+        *,
+        min_amount: int,
+    ) -> list[str]:
+        """Users with enough room for at least min_amount. Prefer under daily min ₽."""
         self._prune_old_days()
         under_min: list[str] = []
         under_max: list[str] = []
         for raw in pool:
             user = _norm_user(raw)
             limits = self.limits_for(user)
-            count = self.count_today(user)
-            if count >= limits.max_posts:
+            current = self.amount_today(user)
+            room = limits.max_rub - current
+            if room < min_amount:
                 continue
-            if count < limits.min_posts:
+            if current < limits.min_rub:
                 under_min.append(user)
             under_max.append(user)
         return under_min or under_max
@@ -173,18 +203,18 @@ class WorkfeedStore:
         self._prune_old_days()
         lines = [
             f"⏱ Интервал: {self.interval_min_minutes}–{self.interval_max_minutes} мин",
-            f"📊 Лимиты по умолчанию: {self.default_limits.min_posts}–"
-            f"{self.default_limits.max_posts} профитов/день",
+            f"📊 Лимиты по умолчанию: {self.default_limits.min_rub}–"
+            f"{self.default_limits.max_rub} ₽/день",
             "",
-            "Сегодня по юзернеймам:",
+            "Сегодня по юзернеймам (₽):",
         ]
         for raw in pool:
             user = _norm_user(raw)
             limits = self.limits_for(user)
-            count = self.count_today(user)
-            mark = "✓" if count >= limits.min_posts else "·"
+            current = self.amount_today(user)
+            mark = "✓" if current >= limits.min_rub else "·"
             lines.append(
-                f"{mark} {user}: {count} "
-                f"(мин {limits.min_posts} / макс {limits.max_posts})"
+                f"{mark} {user}: {current} ₽ "
+                f"(мин {limits.min_rub} / макс {limits.max_rub})"
             )
         return "\n".join(lines)

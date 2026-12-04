@@ -15,7 +15,7 @@ WELCOME = (
     "Авто: <b>{auto}</b> · интервал <b>{min_m}–{max_m} мин</b>\n"
     "\n"
     "⏱ Интервал — пауза между постами\n"
-    "📊 Лимиты — мин/макс профитов в день на юзернейм\n"
+    "📊 Лимиты — мин/макс ₽ в день на юзернейм\n"
     "🎲 Пост сейчас · ⏸/▶️ авто"
 )
 
@@ -24,7 +24,7 @@ POST_TEMPLATE = (
     "\n"
     "👤 Воркер: {username}\n"
     "📂 Направление: <b>{direction}</b>\n"
-    "💵 Сумма: <b>${amount}</b>\n"
+    "💵 Сумма: <b>{amount} ₽</b>\n"
     "🕐 Время: {time}\n"
     "\n"
     "GREEN PROJECT"
@@ -41,9 +41,10 @@ DEFAULT_USERNAMES = (
     "@Taynodaro",
 )
 
+# Profit amounts in rubles shown in channel posts.
 AMOUNT_CHOICES = (
-    45, 60, 75, 90, 110, 130, 150, 180, 200, 240,
-    280, 320, 380, 420, 500, 560, 640, 720, 850,
+    2_500, 3_500, 4_500, 6_000, 7_500, 9_000, 12_000, 15_000,
+    18_000, 22_000, 25_000, 30_000, 35_000, 40_000, 50_000,
 )
 
 
@@ -89,6 +90,7 @@ def random_work_fields(
     usernames: tuple[str, ...] | list[str] | None = None,
     directions: tuple[str, ...] | None = None,
     username: str | None = None,
+    amount: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, str]:
     users = list(usernames) if usernames is not None else list(load_usernames())
@@ -98,11 +100,12 @@ def random_work_fields(
     chosen = username or random.choice(users)
     if not chosen.startswith("@"):
         chosen = "@" + chosen.lstrip("@")
-    amount = random.choice(AMOUNT_CHOICES)
+    value = amount if amount is not None else random.choice(AMOUNT_CHOICES)
     return {
         "username": chosen,
         "direction": random.choice(dirs),
-        "amount": str(amount),
+        "amount": f"{int(value):,}".replace(",", " "),
+        "amount_int": str(int(value)),
         "time": _random_time_label(now),
     }
 
@@ -112,17 +115,21 @@ def render_random_post(
     usernames: tuple[str, ...] | list[str] | None = None,
     directions: tuple[str, ...] | None = None,
     username: str | None = None,
+    amount: int | None = None,
     now: datetime | None = None,
     template: str | None = None,
-) -> str:
+) -> tuple[str, int]:
     fields = random_work_fields(
         usernames=usernames,
         directions=directions,
         username=username,
+        amount=amount,
         now=now,
     )
+    amount_int = int(fields.pop("amount_int"))
     tmpl = template or os.getenv("WORKFEED_POST_TEMPLATE", "").strip() or POST_TEMPLATE
     try:
-        return tmpl.format(**fields)
+        body = tmpl.format(**fields)
     except KeyError:
-        return POST_TEMPLATE.format(**fields)
+        body = POST_TEMPLATE.format(**fields)
+    return body, amount_int
