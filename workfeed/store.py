@@ -6,7 +6,12 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from workfeed.templates import POST_TEMPLATE
+from workfeed.templates import (
+    POST_TEMPLATE,
+    TEMPLATE_FORMAT_FIELDS,
+    is_legacy_time_template,
+    upgrade_time_placeholder,
+)
 
 
 def _today() -> str:
@@ -102,8 +107,11 @@ class WorkfeedStore:
                 for day, users in amounts.items()
             }
             tmpl = str(raw.get("post_template") or "").strip()
-            if tmpl:
-                store.post_template = tmpl
+            if tmpl and not is_legacy_time_template(tmpl):
+                store.post_template = upgrade_time_placeholder(tmpl)
+            else:
+                # Drop stock «Время» default in favour of 70/30 curator split.
+                store.post_template = POST_TEMPLATE
         store._normalize_interval()
         store._normalize_limits(store.default_limits)
         for lim in store.user_limits.values():
@@ -166,16 +174,12 @@ class WorkfeedStore:
             raise ValueError("Шаблон пустой")
         # Must be able to format with the four fields.
         try:
-            text.format(
-                username="@test",
-                direction="Heleket REF",
-                amount="100",
-                time="сейчас",
-            )
+            text.format(**{name: "x" for name in TEMPLATE_FORMAT_FIELDS})
         except Exception as exc:  # noqa: BLE001
             raise ValueError(
-                "В шаблоне можно использовать только {username}, "
-                "{direction}, {amount}, {time}. "
+                "Плейсхолдеры: {username}, {direction}, {amount}, "
+                "{worker_percent}, {curator_percent}, {worker_amount}, "
+                "{curator_amount}, {curator} (и устар. {time}). "
                 f"Ошибка: {exc}"
             ) from exc
         self.post_template = text

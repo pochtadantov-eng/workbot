@@ -1,16 +1,17 @@
-"""Fixed post template — only username / direction / amount / time change."""
+"""Fixed post template — username / direction / amount / profit split change."""
 
 from __future__ import annotations
 
 import os
 import random
-from datetime import datetime, timezone
+import re
+from datetime import datetime
 
 WELCOME = (
     "📢 <b>Отдельный бот ворк-ленты</b>\n"
     "\n"
     "Постит в канал <code>{channel}</code> одинаковые посты по шаблону.\n"
-    "Меняются только: юзернейм, направление, сумма, время.\n"
+    "Меняются: юзернейм, направление, сумма, доли профита.\n"
     "\n"
     "Авто: <b>{auto}</b> · интервал <b>{min_m}–{max_m} мин</b>\n"
     "\n"
@@ -20,7 +21,26 @@ WELCOME = (
     "🎲 Пост сейчас · ⏸/▶️ авто"
 )
 
+# Everyone: worker 70% / curator 30%.
+WORKER_PERCENT = 70
+CURATOR_PERCENT = 30
+DEFAULT_CURATOR = "@Taynodaro"
+
 POST_TEMPLATE = (
+    "💰 <b>ВОРК</b>\n"
+    "\n"
+    "👤 Воркер: {username}\n"
+    "📂 Направление: <b>{direction}</b>\n"
+    "💵 Сумма: <b>$ {amount}</b>\n"
+    "💸 Профит: тебе <b>{worker_percent}%</b> ($ {worker_amount}) · "
+    "куратор <b>{curator_percent}%</b> ($ {curator_amount})\n"
+    "🧑‍🏫 Куратор: {curator}\n"
+    "\n"
+    "GREEN PROJECT"
+)
+
+# Old default — upgrade stored copies on load.
+LEGACY_POST_TEMPLATE = (
     "💰 <b>ВОРК</b>\n"
     "\n"
     "👤 Воркер: {username}\n"
@@ -48,9 +68,25 @@ AMOUNT_CHOICES = (
     280, 320, 380, 420, 500, 560, 640, 720, 850,
 )
 
+TEMPLATE_FORMAT_FIELDS = (
+    "username",
+    "direction",
+    "amount",
+    "time",
+    "curator",
+    "worker_percent",
+    "curator_percent",
+    "worker_amount",
+    "curator_amount",
+)
+
 
 def _split_csv(raw: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
+def _fmt_money(value: int) -> str:
+    return f"{int(value):,}".replace(",", " ")
 
 
 def load_usernames() -> tuple[str, ...]:
@@ -72,18 +108,58 @@ def load_directions() -> tuple[str, ...]:
     return DEFAULT_DIRECTIONS
 
 
-def _random_time_label(now: datetime | None = None) -> str:
-    del now  # reserved for tests / future local TZ
-    mode = random.choice(("clock", "ago_min", "ago_hour"))
-    if mode == "clock":
-        hour = random.randint(9, 23)
-        minute = random.choice((0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55))
-        return f"сегодня в {hour:02d}:{minute:02d}"
-    if mode == "ago_min":
-        mins = random.choice((5, 10, 15, 20, 25, 30, 40, 45, 50))
-        return f"{mins} мин назад"
-    hours = random.choice((1, 2, 3, 4, 5))
-    return f"{hours} ч назад"
+def load_curator() -> str:
+    raw = os.getenv("WORKFEED_CURATOR", "").strip() or DEFAULT_CURATOR
+    if not raw.startswith("@"):
+        raw = "@" + raw.lstrip("@")
+    return raw
+
+
+def load_worker_percent() -> int:
+    raw = os.getenv("WORKFEED_WORKER_PERCENT", "").strip()
+    if not raw:
+        return WORKER_PERCENT
+    value = int(raw)
+    return max(0, min(100, value))
+
+
+def split_profit(total: int, worker_percent: int | None = None) -> tuple[int, int, int, int]:
+    """Return worker_pct, curator_pct, worker_usd, curator_usd."""
+    wp = WORKER_PERCENT if worker_percent is None else max(0, min(100, int(worker_percent)))
+    cp = 100 - wp
+    worker_usd = int(round(int(total) * wp / 100))
+    curator_usd = int(total) - worker_usd
+    return wp, cp, worker_usd, curator_usd
+
+
+def is_legacy_time_template(template: str) -> bool:
+    """Only the stock default with «Время» — never wipe a custom premium template."""
+    text = (template or "").strip()
+    return bool(text) and text == LEGACY_POST_TEMPLATE.strip()
+
+
+def upgrade_time_placeholder(template: str) -> str:
+    """Replace a dedicated time line with explicit 70/30 curator split."""
+    text = template or ""
+    if "{time}" not in text:
+        return text
+    profit_line = (
+        "┠ Профит: тебе {worker_percent}% ($ {worker_amount}) · "
+        "куратор {curator_percent}% ($ {curator_amount})\n"
+        "┠ Куратор: {curator}"
+    )
+    for old in (
+        "🕐 Время: {time}",
+        "Время: {time}",
+        "┠ {time}",
+        "├ {time}",
+    ):
+        if old in text:
+            return text.replace(old, profit_line, 1)
+    # Whole line is only {time}
+    if re.search(r"(?m)^[ \t]*\{time\}[ \t]*$", text):
+        return re.sub(r"(?m)^[ \t]*\{time\}[ \t]*$", profit_line, text, count=1)
+    return text
 
 
 def random_work_fields(
@@ -94,6 +170,7 @@ def random_work_fields(
     amount: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, str]:
+    del now  # kept for call-site compatibility
     users = list(usernames) if usernames is not None else list(load_usernames())
     if not users:
         users = list(DEFAULT_USERNAMES)
@@ -102,12 +179,19 @@ def random_work_fields(
     if not chosen.startswith("@"):
         chosen = "@" + chosen.lstrip("@")
     value = amount if amount is not None else random.choice(AMOUNT_CHOICES)
+    wp, cp, worker_usd, curator_usd = split_profit(int(value), load_worker_percent())
     return {
         "username": chosen,
         "direction": random.choice(dirs),
-        "amount": f"{int(value):,}".replace(",", " "),
+        "amount": _fmt_money(int(value)),
         "amount_int": str(int(value)),
-        "time": _random_time_label(now),
+        # kept so старые шаблоны с {time} не падают — вместо «N мин назад»
+        "time": f"{wp}% / куратор {cp}%",
+        "curator": load_curator(),
+        "worker_percent": str(wp),
+        "curator_percent": str(cp),
+        "worker_amount": _fmt_money(worker_usd),
+        "curator_amount": _fmt_money(curator_usd),
     }
 
 

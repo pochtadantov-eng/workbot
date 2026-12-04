@@ -14,7 +14,8 @@ PROFILE_TEMPLATE = (
     "🌌 <b>ID:</b> {user_id}\n"
     "📅 <b>Дата входа:</b> {joined_at}\n"
     "⚗️ <b>Заработано:</b> {earned}$\n"
-    "💸 <b>Процент:</b> {percent}%\n"
+    "💸 <b>Профит:</b> тебе {percent}% · куратор 30%\n"
+    "🧑‍🏫 <b>Куратор:</b> @Taynodaro\n"
     "🔗 <b>Ваша ссылка для приглашения:</b>\n"
     "{ref_link}"
 )

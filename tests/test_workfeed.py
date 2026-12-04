@@ -12,6 +12,72 @@ def test_random_post_uses_dollars() -> None:
     assert "₽" not in text
     assert "150" in text
     assert amount == 150
+    assert "мин назад" not in text
+    assert "70%" in text
+    assert "30%" in text
+    assert "105" in text  # 70% of 150
+    assert "45" in text  # 30% of 150
+    assert "@Taynodaro" in text
+
+
+def test_legacy_time_template_upgraded(tmp_path: Path) -> None:
+    import json
+
+    from workfeed.templates import LEGACY_POST_TEMPLATE
+
+    path = tmp_path / "wf.json"
+    path.write_text(
+        json.dumps(
+            {
+                "interval_min_minutes": 40,
+                "interval_max_minutes": 90,
+                "default_limits": {"min_usd": 100, "max_usd": 800},
+                "user_limits": {},
+                "daily_amounts": {},
+                "post_template": LEGACY_POST_TEMPLATE,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    store = WorkfeedStore.load(path)
+    assert store.post_template == POST_TEMPLATE
+    assert "Время:" not in store.post_template
+    assert "Куратор:" in store.post_template
+
+
+def test_custom_template_time_line_upgraded(tmp_path: Path) -> None:
+    import json
+
+    path = tmp_path / "wf.json"
+    custom = (
+        '<tg-emoji emoji-id="1">💰</tg-emoji> ВОРК\n'
+        "Воркер: {username}\n"
+        "┠ {time}\n"
+        "GREEN"
+    )
+    path.write_text(
+        json.dumps(
+            {
+                "interval_min_minutes": 40,
+                "interval_max_minutes": 90,
+                "default_limits": {"min_usd": 100, "max_usd": 800},
+                "user_limits": {},
+                "daily_amounts": {},
+                "post_template": custom,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    store = WorkfeedStore.load(path)
+    assert "{time}" not in store.post_template
+    assert "emoji-id=\"1\"" in store.post_template
+    assert "{worker_percent}" in store.post_template
+    assert "{curator}" in store.post_template
+    text, _ = render_random_post(username="@u", amount=100, template=store.post_template)
+    assert "мин назад" not in text
+    assert "70%" in text and "30%" in text
 
 
 def test_amount_choices_are_usd() -> None:
