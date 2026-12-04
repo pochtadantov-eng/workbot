@@ -10,19 +10,21 @@ from bot.db import Member, TopUp
 # Geometry for the existing profile banner (800x313).
 DEFAULT_BG = Path(__file__).resolve().parent / "assets" / "profile_bg.jpg"
 
-# Full previous-avatar slot (covers yellow placeholder completely).
-# Fits inside the white corner brackets (~32..269 on the 800x313 banner).
-AVATAR_BOX = (40, 40, 268, 268)  # left, top, right, bottom
-AVATAR_RADIUS = 32
+# Previous avatar photo area (inside white corner brackets, not overlapping header).
+AVATAR_BOX = (50, 50, 258, 258)  # left, top, right, bottom
+AVATAR_RADIUS = 18
 
-# Top-right text block (old ID + CULT COMMUNITY).
-HEADER_CLEAR = (255, 24, 680, 135)
-HEADER_POS = (275, 58)
+# Header text zone — must stay to the RIGHT of the avatar.
+HEADER_CLEAR = (275, 28, 670, 130)
+HEADER_X = 290
+HEADER_Y = 42
 
-# Earnings panel text (label + amount).
-EARN_CLEAR = (300, 175, 655, 255)
-EARN_LABEL_POS = (330, 185)
-EARN_VALUE_POS = (330, 212)
+# Earnings text only (inside the dark plaque, left of the CULT logo).
+# Keep wipe fully inside the plaque so no edge "sticks out".
+EARN_CLEAR = (334, 176, 662, 248)
+EARN_CLEAR_RADIUS = 0
+EARN_LABEL_POS = (340, 184)
+EARN_VALUE_POS = (340, 210)
 
 
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -47,16 +49,21 @@ def _cover_box(
     image: Image.Image,
     box: tuple[int, int, int, int],
     color: tuple[int, int, int],
+    *,
+    radius: int = 0,
 ) -> None:
     draw = ImageDraw.Draw(image)
-    draw.rectangle(box, fill=color)
+    if radius > 0:
+        draw.rounded_rectangle(box, radius=radius, fill=color)
+    else:
+        draw.rectangle(box, fill=color)
 
 
 def _fit_cover(img: Image.Image, size: int) -> Image.Image:
     """Scale/crop like CSS background-size: cover."""
     src = img.convert("RGBA")
     sw, sh = src.size
-    scale = max(size / sw, size / sh)
+    scale = max(size / max(sw, 1), size / max(sh, 1))
     nw, nh = max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))
     resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
     left = max(0, (nw - size) // 2)
@@ -87,17 +94,15 @@ def _rounded_avatar(
         )
 
     mask = Image.new("L", (size, size), 0)
+    # Keep a 1px inset so the corner isn't clipped by later draws/JPEG.
+    inset = 1
     ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, size - 1, size - 1),
+        (inset, inset, size - 1 - inset, size - 1 - inset),
         radius=max(8, radius),
         fill=255,
     )
-    # Reliable alpha apply even if source already has transparency.
-    r, g, b, a = base.split()
-    a = Image.composite(a, Image.new("L", (size, size), 0), mask)
-    # Prefer hard rounded mask for the visible avatar edge.
-    a = mask
-    return Image.merge("RGBA", (r, g, b, a))
+    r, g, b, _a = base.split()
+    return Image.merge("RGBA", (r, g, b, mask))
 
 
 def _load_background(background_bytes: bytes | None) -> Image.Image:
@@ -121,8 +126,8 @@ def render_profile_card(
     """
     Compose the admin profile banner:
     - avatar stretched into the old yellow slot with rounded corners
-    - one header row: GREEN COMMUNITY + ID
-    - earnings value in the lower panel
+    - team name and ID stacked in a column
+    - earnings text redrawn cleanly inside the plaque
     """
     del topups  # shown in caption
     bg = _load_background(background_bytes)
@@ -135,12 +140,34 @@ def render_profile_card(
     def sy(v: int) -> int:
         return int(round(v * scale_y))
 
-    # 1) Fully erase old yellow avatar, then paste rounded cover-fit avatar.
+    # Clear text areas FIRST so they never eat into the avatar.
+    header_clear = (
+        sx(HEADER_CLEAR[0]),
+        sy(HEADER_CLEAR[1]),
+        sx(HEADER_CLEAR[2]),
+        sy(HEADER_CLEAR[3]),
+    )
+    sample = bg.getpixel((sx(290), sy(20)))[:3]
+    _cover_box(bg, header_clear, sample)
+
+    # Flat wipe inside the earnings plaque only (no extra rounded shape/edge).
+    earn_clear = (
+        sx(EARN_CLEAR[0]),
+        sy(EARN_CLEAR[1]),
+        sx(EARN_CLEAR[2]),
+        sy(EARN_CLEAR[3]),
+    )
+    earn_sample = bg.getpixel((sx(400), sy(200)))[:3]
+    _cover_box(bg, earn_clear, earn_sample, radius=0)
+
+    # Avatar: erase old yellow with the SAME rounded shape, then paste photo.
     left, top, right, bottom = AVATAR_BOX
     box = (sx(left), sy(top), sx(right), sy(bottom))
     size = min(box[2] - box[0], box[3] - box[1])
-    # Paint over leftover yellow/golden glow inside the slot.
-    _cover_box(bg, box, (18, 18, 20))
+    radius = max(10, int(round(AVATAR_RADIUS * min(scale_x, scale_y))))
+    # Sample banner behind the slot so rounded corners blend, not black squares.
+    slot_bg = bg.getpixel((sx(30), sy(30)))[:3]
+    _cover_box(bg, box, slot_bg, radius=radius)
 
     avatar_img = None
     if avatar_bytes:
@@ -149,48 +176,28 @@ def render_profile_card(
         except Exception:
             avatar_img = None
 
-    radius = max(12, int(round(AVATAR_RADIUS * min(scale_x, scale_y))))
     avatar = _rounded_avatar(avatar_img, member.nickname, size, radius)
     ax = box[0] + (box[2] - box[0] - size) // 2
     ay = box[1] + (box[3] - box[1] - size) // 2
     bg.paste(avatar, (ax, ay), avatar)
 
-    # 2) One header row: GREEN COMMUNITY + ID
-    header_clear = (
-        sx(HEADER_CLEAR[0]),
-        sy(HEADER_CLEAR[1]),
-        sx(HEADER_CLEAR[2]),
-        sy(HEADER_CLEAR[3]),
-    )
-    sample = bg.getpixel((sx(270), sy(18)))[:3]
-    _cover_box(bg, header_clear, sample)
-
     draw = ImageDraw.Draw(bg)
-    community_font = _font(max(18, int(26 * min(scale_x, scale_y))), bold=True)
-    id_font = _font(max(20, int(30 * min(scale_x, scale_y))), bold=True)
-    community = "GREEN COMMUNITY"
-    user_id = str(member.user_id)
-    x0, y0 = sx(HEADER_POS[0]), sy(HEADER_POS[1])
-    draw.text((x0, y0), community, fill=(210, 210, 210, 255), font=community_font)
-    community_bbox = draw.textbbox((x0, y0), community, font=community_font)
-    gap = sx(18)
-    id_x = community_bbox[2] + gap
-    # Vertically align ID with community baseline/center.
-    community_h = community_bbox[3] - community_bbox[1]
-    id_bbox = draw.textbbox((0, 0), user_id, font=id_font)
-    id_h = id_bbox[3] - id_bbox[1]
-    id_y = y0 + (community_h - id_h) // 2
-    draw.text((id_x, id_y), user_id, fill=(245, 245, 245, 255), font=id_font)
 
-    # 3) Earnings label + value aligned in one panel column
-    earn_clear = (
-        sx(EARN_CLEAR[0]),
-        sy(EARN_CLEAR[1]),
-        sx(EARN_CLEAR[2]),
-        sy(EARN_CLEAR[3]),
+    # Column: GREEN COMMUNITY, then ID — same left edge, one line each.
+    community_font = _font(max(16, int(24 * min(scale_x, scale_y))), bold=True)
+    id_font = _font(max(22, int(34 * min(scale_x, scale_y))), bold=True)
+    x0, y0 = sx(HEADER_X), sy(HEADER_Y)
+    draw.text((x0, y0), "GREEN COMMUNITY", fill=(200, 200, 200, 255), font=community_font)
+    community_bbox = draw.textbbox((x0, y0), "GREEN COMMUNITY", font=community_font)
+    id_y = community_bbox[3] + sy(10)
+    draw.text(
+        (x0, id_y),
+        str(member.user_id),
+        fill=(245, 245, 245, 255),
+        font=id_font,
     )
-    earn_sample = bg.getpixel((sx(360), sy(165)))[:3]
-    _cover_box(bg, earn_clear, earn_sample)
+
+    # Earnings plaque texts
     label_font = _font(max(14, int(20 * min(scale_x, scale_y))))
     earn_font = _font(max(28, int(44 * min(scale_x, scale_y))), bold=True)
     draw.text(
@@ -212,7 +219,7 @@ def render_profile_card(
     )
 
     out = io.BytesIO()
-    bg.convert("RGB").save(out, format="JPEG", quality=92, optimize=True)
+    bg.convert("RGB").save(out, format="JPEG", quality=95, optimize=True)
     return out.getvalue()
 
 
