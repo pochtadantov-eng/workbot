@@ -115,7 +115,7 @@ BUTTON_TEXT_KEYS.update(
 
 DEFAULT_LINKS: dict[str, str] = {
     "channel": "https://t.me/",
-    "group": "https://t.me/",
+    "group": "https://t.me/+qCzD82752UdmZmZh",
     "dir_heleket": "https://t.me/",
     "dir_xrocket": "https://t.me/",
     "dir_yandex": "https://t.me/",
