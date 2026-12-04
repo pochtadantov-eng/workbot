@@ -1,4 +1,4 @@
-"""Post templates and random field pools for channel work reports."""
+"""Fixed post template — only username / direction / amount / time change."""
 
 from __future__ import annotations
 
@@ -7,21 +7,23 @@ import random
 from datetime import datetime, timezone
 
 WELCOME = (
-    "📢 <b>GREEN PROJECT — ворк-лента</b>\n"
+    "📢 <b>Отдельный бот ворк-ленты</b>\n"
     "\n"
-    "Бот сам собирает пост по шаблону: юзернейм, направление, сумма и время.\n"
+    "Это <b>не</b> бот набора. Он постит в <b>другой канал</b> "
+    "<code>{channel}</code> одинаковые посты по шаблону.\n"
     "\n"
-    "Жми <b>🎲 Рандом пост</b> → проверь превью → <b>В канал</b>.\n"
-    "Или <b>✍️ Свой пост</b>, если нужен ручной текст/фото."
+    "Меняются только:\n"
+    "• юзернейм воркера\n"
+    "• направление\n"
+    "• сумма\n"
+    "• время\n"
+    "\n"
+    "Авто-постинг: <b>{auto}</b> "
+    "(каждые {min_m}–{max_m} мин).\n"
+    "\n"
+    "🎲 Пост сейчас — сразу в канал\n"
+    "⏸ / ▶️ — пауза или снова авто"
 )
-
-POST_HINT = (
-    "✍️ Пришли свой пост для канала (текст / фото / видео).\n"
-    "\n"
-    "Отмена: /cancel"
-)
-
-PREVIEW_PREFIX = "👁 Превью — так уйдёт в канал:\n\n"
 
 # Only these fields change between posts.
 POST_TEMPLATE = (
@@ -46,7 +48,6 @@ DEFAULT_USERNAMES = (
     "@Taynodaro",
 )
 
-# Realistic-looking amounts (USD).
 AMOUNT_CHOICES = (
     45,
     60,
@@ -99,11 +100,9 @@ def load_directions() -> tuple[str, ...]:
 
 
 def _random_time_label(now: datetime | None = None) -> str:
-    """Human time label: today clock or «N мин/ч назад»."""
     now = now or datetime.now(timezone.utc)
     mode = random.choice(("clock", "ago_min", "ago_hour"))
     if mode == "clock":
-        # Daytime work hours feel natural.
         hour = random.randint(9, 23)
         minute = random.choice((0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55))
         return f"сегодня в {hour:02d}:{minute:02d}"
@@ -145,15 +144,4 @@ def render_random_post(
     try:
         return tmpl.format(**fields)
     except KeyError:
-        # Custom template missing a key — fall back to built-in.
         return POST_TEMPLATE.format(**fields)
-
-
-def format_work_post(body: str) -> str:
-    """Wrap a manual free-form body (legacy / custom posts)."""
-    text = (body or "").strip()
-    if not text:
-        return "💰 <b>ВОРК</b>"
-    if text.startswith("💰") or text.startswith("<"):
-        return text
-    return f"💰 <b>ВОРК</b>\n\n{text}"

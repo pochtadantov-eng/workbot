@@ -2,21 +2,9 @@ import pytest
 
 from workfeed.templates import (
     DEFAULT_DIRECTIONS,
-    format_work_post,
     random_work_fields,
     render_random_post,
 )
-
-
-def test_format_work_post_wraps_plain_text() -> None:
-    text = format_work_post("@dude — $120 Heleket")
-    assert "💰" in text
-    assert "@dude" in text
-
-
-def test_format_work_post_keeps_ready_caption() -> None:
-    raw = "💰 <b>ВОРК</b>\n@x"
-    assert format_work_post(raw) == raw
 
 
 def test_random_post_fills_only_variable_fields() -> None:
@@ -50,22 +38,31 @@ def test_default_directions_match_active_offers() -> None:
     assert "Heleket REF" in DEFAULT_DIRECTIONS
 
 
-def test_load_settings_requires_channel(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_load_settings_requires_dedicated_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from workfeed import config
 
-    monkeypatch.setenv("WORKFEED_BOT_TOKEN", "1:token")
-    monkeypatch.delenv("WORKFEED_CHANNEL_ID", raising=False)
-    monkeypatch.delenv("BOT_TOKEN", raising=False)
-    with pytest.raises(RuntimeError, match="WORKFEED_CHANNEL_ID"):
+    monkeypatch.delenv("WORKFEED_BOT_TOKEN", raising=False)
+    monkeypatch.setenv("BOT_TOKEN", "recruit:token")
+    monkeypatch.setenv("WORKFEED_CHANNEL_ID", "@ch")
+    with pytest.raises(RuntimeError, match="WORKFEED_BOT_TOKEN"):
         config.load_settings()
 
 
 def test_load_settings_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     from workfeed import config
 
-    monkeypatch.setenv("WORKFEED_BOT_TOKEN", "1:token")
+    monkeypatch.setenv("WORKFEED_BOT_TOKEN", "2:workfeed")
     monkeypatch.setenv("WORKFEED_CHANNEL_ID", "@green_works")
     monkeypatch.setenv("ADMIN_IDS", "8557314630")
+    monkeypatch.setenv("WORKFEED_AUTO_POST", "1")
+    monkeypatch.setenv("WORKFEED_INTERVAL_MIN_MINUTES", "30")
+    monkeypatch.setenv("WORKFEED_INTERVAL_MAX_MINUTES", "60")
     settings = config.load_settings()
     assert settings.channel_id == "@green_works"
+    assert settings.bot_token == "2:workfeed"
+    assert settings.auto_post is True
+    assert settings.interval_min_sec == 30 * 60
+    assert settings.interval_max_sec == 60 * 60
     assert settings.is_admin(8557314630, "kopimastera")

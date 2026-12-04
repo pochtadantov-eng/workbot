@@ -69,28 +69,33 @@ pytest
 
 Заявки хранятся в SQLite (`data/applications.db` по умолчанию), по одной на `user_id`.
 
-## Ворк-лента (второй бот → посты в канал)
+## Ворк-лента — ОТДЕЛЬНЫЙ бот → ДРУГОЙ канал
 
-Отдельный бот `workfeed` публикует посты о ворках ребят в Telegram-канал.
+`python -m workfeed` — это **не** бот набора. У него свой токен и свой канал.
 
-1. Создай **нового** бота у [@BotFather](https://t.me/BotFather) → токен.
-2. Создай/открой канал, добавь бота **админом** с правом публиковать сообщения.
+Он сам (по таймеру) шлёт в канал **одинаковые** посты по шаблону.  
+Меняются только: юзернейм, направление, сумма, время.
+
+1. Создай **нового** бота у [@BotFather](https://t.me/BotFather) (не тот, что набор).
+2. Возьми **другой** канал, добавь этого бота админом с правом постить.
 3. В `.env`:
 
 ```bash
 WORKFEED_BOT_TOKEN=...токен второго бота...
-WORKFEED_CHANNEL_ID=@your_channel   # или -100…
+WORKFEED_CHANNEL_ID=@other_channel   # или -100…
+WORKFEED_AUTO_POST=1
+WORKFEED_INTERVAL_MIN_MINUTES=40
+WORKFEED_INTERVAL_MAX_MINUTES=90
+WORKFEED_USERNAMES=@kopimastera,@Taynodaro
+WORKFEED_DIRECTIONS=Heleket REF,XROCKET | Cryptobot,Яндекс
 ```
 
-4. Запуск:
+4. Запуск рядом с ботом набора:
 
 ```bash
 python -m workfeed
 # на VPS:
-bash setup-workfeed.sh
+bash setup-workfeed.sh   # systemd: green-workfeed
 ```
 
-5. В личке с ворк-ботом (ты как админ): `/start` → **🎲 Рандом пост** → превью → **В канал**.
-
-Рандом меняет только: юзернейм воркера, направление, сумму и время.  
-Пулы задаются в `.env`: `WORKFEED_USERNAMES`, `WORKFEED_DIRECTIONS`.
+5. В личке с ворк-ботом: `/start` — статус, **Пост сейчас**, пауза/авто.
