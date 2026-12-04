@@ -15,6 +15,9 @@ from workfeed.keyboards import (
     BTN_STATUS,
     BTN_TEMPLATE,
     BTN_USER_LIMITS,
+    BTN_VIP_AMOUNTS,
+    BTN_VIP_DAILY,
+    BTN_WORKER_AMOUNTS,
     admin_reply_keyboard,
 )
 from workfeed.scheduler import AutoPoster
@@ -201,10 +204,10 @@ async def ask_default_limits(
         return
     await state.set_state(WorkfeedSettings.waiting_default_limits)
     await message.answer(
-        "📊 Лимиты по умолчанию на юзернейм за день: "
-        f"<b>{store.default_limits.min_usd}–{store.default_limits.max_usd} $</b>.\n"
+        "📊 <b>Дневной лимит воркеров</b> (маленькие/средние профиты):\n"
+        f"сейчас <b>{store.default_limits.min_usd}–{store.default_limits.max_usd} $</b>/день.\n"
         "\n"
-        "Пришли мин и макс сумму в долларах за день.\n"
+        "Пришли мин и макс $/день.\n"
         "Пример: <code>100 800</code>",
         parse_mode="HTML",
     )
@@ -222,14 +225,146 @@ async def set_default_limits(
         return
     parsed = _parse_two_ints(message.text or "")
     if parsed is None:
-        await message.answer("Нужно два числа, например: <code>1 3</code>", parse_mode="HTML")
+        await message.answer("Нужно два числа, например: <code>100 800</code>", parse_mode="HTML")
         return
     lo, hi = parsed
     store.set_default_limits(lo, hi)
     await state.clear()
     await message.answer(
-        f"✅ Лимиты по умолчанию: {store.default_limits.min_usd}–"
-        f"{store.default_limits.max_usd} $/день на человека.",
+        f"✅ День воркеров: {store.default_limits.min_usd}–"
+        f"{store.default_limits.max_usd} $/день.",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("vipdaily"))
+@router.message(F.text == BTN_VIP_DAILY)
+async def ask_vip_daily(
+    message: Message, state: FSMContext, settings: Settings, store: WorkfeedStore
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_vip_daily)
+    await message.answer(
+        "💎 <b>Дневной лимит VIP</b> (ты + куратор, огромные профиты):\n"
+        f"сейчас <b>{store.vip_daily.min_usd}–{store.vip_daily.max_usd} $</b>/день.\n"
+        "\n"
+        "Пришли мин и макс $/день.\n"
+        "Пример: <code>3000 20000</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_vip_daily)
+async def set_vip_daily(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    parsed = _parse_two_ints(message.text or "")
+    if parsed is None:
+        await message.answer(
+            "Нужно два числа, например: <code>3000 20000</code>", parse_mode="HTML"
+        )
+        return
+    lo, hi = parsed
+    store.set_vip_daily(lo, hi)
+    await state.clear()
+    await message.answer(
+        f"✅ День VIP: {store.vip_daily.min_usd}–{store.vip_daily.max_usd} $/день.",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("vipamounts"))
+@router.message(F.text == BTN_VIP_AMOUNTS)
+async def ask_vip_amounts(
+    message: Message, state: FSMContext, settings: Settings, store: WorkfeedStore
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_vip_amounts)
+    await message.answer(
+        "💎 <b>Сумма одного поста VIP</b> (ты + куратор):\n"
+        f"сейчас <b>{store.vip_amounts.min_usd}–{store.vip_amounts.max_usd} $</b> за пост.\n"
+        "\n"
+        "Пришли мин и макс $ за один ворк.\n"
+        "Пример: <code>1200 8000</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_vip_amounts)
+async def set_vip_amounts(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    parsed = _parse_two_ints(message.text or "")
+    if parsed is None:
+        await message.answer(
+            "Нужно два числа, например: <code>1200 8000</code>", parse_mode="HTML"
+        )
+        return
+    lo, hi = parsed
+    store.set_vip_amounts(lo, hi)
+    await state.clear()
+    await message.answer(
+        f"✅ Суммы VIP: {store.vip_amounts.min_usd}–{store.vip_amounts.max_usd} $ за пост.",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("workeramounts"))
+@router.message(F.text == BTN_WORKER_AMOUNTS)
+async def ask_worker_amounts(
+    message: Message, state: FSMContext, settings: Settings, store: WorkfeedStore
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_worker_amounts)
+    await message.answer(
+        "👥 <b>Сумма одного поста воркеров</b> "
+        "(@pavlik_chernovorec, @danuton, @Claps555 и дальше):\n"
+        f"сейчас <b>{store.worker_amounts.min_usd}–{store.worker_amounts.max_usd} $</b> "
+        "за пост (маленькие/средние).\n"
+        "\n"
+        "Пришли мин и макс $ за один ворк.\n"
+        "Пример: <code>40 280</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_worker_amounts)
+async def set_worker_amounts(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    parsed = _parse_two_ints(message.text or "")
+    if parsed is None:
+        await message.answer(
+            "Нужно два числа, например: <code>40 280</code>", parse_mode="HTML"
+        )
+        return
+    lo, hi = parsed
+    store.set_worker_amounts(lo, hi)
+    await state.clear()
+    await message.answer(
+        f"✅ Суммы воркеров: {store.worker_amounts.min_usd}–"
+        f"{store.worker_amounts.max_usd} $ за пост.",
         reply_markup=admin_reply_keyboard(paused=poster.paused),
     )
 
@@ -243,9 +378,9 @@ async def ask_user_limits(
         return
     await state.set_state(WorkfeedSettings.waiting_user_limits)
     await message.answer(
-        "👤 Лимит для конкретного юзернейма.\n"
+        "👤 Лимит для конкретного юзернейма (перебивает VIP/воркер день).\n"
         "Формат: <code>@username мин макс</code>\n"
-        "Пример: <code>@Taynodaro 100 800</code>",
+        "Пример: <code>@danuton 50 500</code>",
         parse_mode="HTML",
     )
 

@@ -9,7 +9,7 @@ from aiogram import Bot
 
 from workfeed.config import Settings
 from workfeed.store import WorkfeedStore
-from workfeed.templates import AMOUNT_CHOICES, load_usernames, render_random_post
+from workfeed.templates import load_usernames, render_random_post
 
 log = logging.getLogger(__name__)
 
@@ -51,16 +51,14 @@ class AutoPoster:
 
     def pick_username_and_amount(self) -> tuple[str, int] | None:
         pool = load_usernames()
-        smallest = min(AMOUNT_CHOICES)
-        eligible = self.store.eligible_usernames(pool, min_amount=smallest)
+        eligible = self.store.eligible_usernames(pool)
         if not eligible:
             return None
         username = random.choice(eligible)
-        room = self.store.room_today(username)
-        choices = [a for a in AMOUNT_CHOICES if a <= room]
-        if not choices:
+        amount = self.store.pick_amount(username)
+        if amount is None:
             return None
-        return username, random.choice(choices)
+        return username, amount
 
     async def publish_once(self, bot: Bot) -> str:
         picked = self.pick_username_and_amount()

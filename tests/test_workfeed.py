@@ -107,6 +107,7 @@ def test_amount_choices_are_usd() -> None:
 def test_store_usd_caps(tmp_path: Path) -> None:
     path = tmp_path / "wf.json"
     store = WorkfeedStore.load(path, default_min=100, default_max=500)
+    store.set_worker_amounts(45, 200)
     store.set_user_limits("@a", 0, 200)
     assert store.eligible_usernames(["@a", "@b"], min_amount=45) == ["@b"]
     store.record_amount("@b", 100)
@@ -115,6 +116,27 @@ def test_store_usd_caps(tmp_path: Path) -> None:
     assert set(eligible) == {"@a", "@b"}
     store.record_amount("@a", 200)
     assert store.eligible_usernames(["@a", "@b"], min_amount=45) == ["@b"]
+
+
+def test_vip_and_worker_amount_ranges(tmp_path: Path) -> None:
+    store = WorkfeedStore.load(tmp_path / "wf.json")
+    store.set_vip_amounts(1500, 5000)
+    store.set_worker_amounts(40, 200)
+    store.set_vip_daily(2000, 15000)
+    store.set_default_limits(50, 600)
+
+    assert store.amount_range_for("@kopimastera").min_usd == 1500
+    assert store.amount_range_for("@danuton").max_usd == 200
+    assert store.limits_for("@Taynodaro").max_usd == 15000
+    assert store.limits_for("@Claps555").max_usd == 600
+
+    vip_amt = store.pick_amount("@kopimastera")
+    assert vip_amt is not None
+    assert 1500 <= vip_amt <= 5000
+
+    worker_amt = store.pick_amount("@pavlik_chernovorec")
+    assert worker_amt is not None
+    assert 40 <= worker_amt <= 200
 
 
 def test_load_settings_usd_defaults(

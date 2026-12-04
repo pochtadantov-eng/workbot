@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -10,6 +11,7 @@ from workfeed.templates import (
     POST_TEMPLATE,
     TEMPLATE_FORMAT_FIELDS,
     is_legacy_time_template,
+    skips_curator_split,
     upgrade_time_placeholder,
 )
 
@@ -34,6 +36,14 @@ class UserDayLimits:
 
 
 @dataclass
+class AmountRange:
+    """Min/max $ for a single channel post."""
+
+    min_usd: int = 40
+    max_usd: int = 280
+
+
+@dataclass
 class WorkfeedStore:
     """Persistent runtime settings for the separate workfeed bot."""
 
@@ -45,6 +55,17 @@ class WorkfeedStore:
     # date -> username -> dollars posted today
     daily_amounts: dict[str, dict[str, int]] = field(default_factory=dict)
     post_template: str = field(default_factory=lambda: POST_TEMPLATE)
+    # Post size: VIP = owner+curator (huge), workers = small/medium.
+    vip_amounts: AmountRange = field(
+        default_factory=lambda: AmountRange(1200, 8000)
+    )
+    worker_amounts: AmountRange = field(
+        default_factory=lambda: AmountRange(40, 280)
+    )
+    # Daily caps for VIP accounts (separate from worker default_limits).
+    vip_daily: UserDayLimits = field(
+        default_factory=lambda: UserDayLimits(3000, 20000)
+    )
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @classmethod
@@ -112,8 +133,24 @@ class WorkfeedStore:
             else:
                 # Drop stock «Время» default in favour of 70/30 curator split.
                 store.post_template = POST_TEMPLATE
+
+            store.vip_amounts = store._load_amount_range(
+                raw.get("vip_amounts"), default=AmountRange(1200, 8000)
+            )
+            store.worker_amounts = store._load_amount_range(
+                raw.get("worker_amounts"), default=AmountRange(40, 280)
+            )
+            vd = raw.get("vip_daily") or {}
+            if vd:
+                store.vip_daily = UserDayLimits(
+                    min_usd=int(vd.get("min_usd", 3000)),
+                    max_usd=int(vd.get("max_usd", 20000)),
+                )
         store._normalize_interval()
         store._normalize_limits(store.default_limits)
+        store._normalize_limits(store.vip_daily)
+        store._normalize_amount_range(store.vip_amounts)
+        store._normalize_amount_range(store.worker_amounts)
         for lim in store.user_limits.values():
             store._normalize_limits(lim)
         store.save()
@@ -134,6 +171,21 @@ class WorkfeedStore:
         if limits.max_usd < limits.min_usd:
             limits.min_usd, limits.max_usd = limits.max_usd, limits.min_usd
 
+    def _normalize_amount_range(self, amounts: AmountRange) -> None:
+        amounts.min_usd = max(1, int(amounts.min_usd))
+        amounts.max_usd = max(1, int(amounts.max_usd))
+        if amounts.max_usd < amounts.min_usd:
+            amounts.min_usd, amounts.max_usd = amounts.max_usd, amounts.min_usd
+
+    @staticmethod
+    def _load_amount_range(raw, *, default: AmountRange) -> AmountRange:
+        if not isinstance(raw, dict):
+            return AmountRange(default.min_usd, default.max_usd)
+        return AmountRange(
+            min_usd=int(raw.get("min_usd", default.min_usd)),
+            max_usd=int(raw.get("max_usd", default.max_usd)),
+        )
+
     def save(self) -> None:
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +196,9 @@ class WorkfeedStore:
                 "user_limits": {k: asdict(v) for k, v in self.user_limits.items()},
                 "daily_amounts": self.daily_amounts,
                 "post_template": self.post_template,
+                "vip_amounts": asdict(self.vip_amounts),
+                "worker_amounts": asdict(self.worker_amounts),
+                "vip_daily": asdict(self.vip_daily),
             }
             self.path.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -185,8 +240,33 @@ class WorkfeedStore:
         self.post_template = text
         self.save()
 
+    def set_vip_amounts(self, min_usd: int, max_usd: int) -> None:
+        self.vip_amounts = AmountRange(min_usd, max_usd)
+        self._normalize_amount_range(self.vip_amounts)
+        self.save()
+
+    def set_worker_amounts(self, min_usd: int, max_usd: int) -> None:
+        self.worker_amounts = AmountRange(min_usd, max_usd)
+        self._normalize_amount_range(self.worker_amounts)
+        self.save()
+
+    def set_vip_daily(self, min_usd: int, max_usd: int) -> None:
+        self.vip_daily = UserDayLimits(min_usd, max_usd)
+        self._normalize_limits(self.vip_daily)
+        self.save()
+
+    def amount_range_for(self, username: str) -> AmountRange:
+        if skips_curator_split(username):
+            return self.vip_amounts
+        return self.worker_amounts
+
     def limits_for(self, username: str) -> UserDayLimits:
-        return self.user_limits.get(_norm_user(username), self.default_limits)
+        key = _norm_user(username)
+        if key in self.user_limits:
+            return self.user_limits[key]
+        if skips_curator_split(username):
+            return self.vip_daily
+        return self.default_limits
 
     def _prune_old_days(self) -> None:
         today = _today()
@@ -213,9 +293,9 @@ class WorkfeedStore:
         self,
         pool: tuple[str, ...] | list[str],
         *,
-        min_amount: int,
+        min_amount: int | None = None,
     ) -> list[str]:
-        """Users with enough room for at least min_amount. Prefer under daily min $."""
+        """Users with room for their group post-size. Prefer under daily min $."""
         self._prune_old_days()
         under_min: list[str] = []
         under_max: list[str] = []
@@ -224,19 +304,52 @@ class WorkfeedStore:
             limits = self.limits_for(user)
             current = self.amount_today(user)
             room = limits.max_usd - current
-            if room < min_amount:
+            need = (
+                int(min_amount)
+                if min_amount is not None
+                else self.amount_range_for(user).min_usd
+            )
+            if room < need:
                 continue
             if current < limits.min_usd:
                 under_min.append(user)
             under_max.append(user)
         return under_min or under_max
 
+    def pick_amount(self, username: str) -> int | None:
+        """Random post $ inside the user group range and remaining daily room."""
+        amounts = self.amount_range_for(username)
+        room = self.room_today(username)
+        lo = amounts.min_usd
+        hi = min(amounts.max_usd, room)
+        if hi < lo:
+            return None
+        span = hi - lo
+        if span >= 500:
+            step = 50
+        elif span >= 100:
+            step = 10
+        else:
+            step = 5
+        start = lo if lo % step == 0 else lo + (step - lo % step)
+        choices = list(range(start, hi + 1, step))
+        if lo not in choices:
+            choices.insert(0, lo)
+        if hi not in choices:
+            choices.append(hi)
+        choices = sorted({c for c in choices if lo <= c <= hi})
+        return random.choice(choices) if choices else None
+
     def status_text(self, pool: tuple[str, ...] | list[str]) -> str:
         self._prune_old_days()
         lines = [
             f"⏱ Интервал: {self.interval_min_minutes}–{self.interval_max_minutes} мин",
-            f"📊 Лимиты по умолчанию: {self.default_limits.min_usd}–"
-            f"{self.default_limits.max_usd} $/день",
+            f"💎 VIP пост: {self.vip_amounts.min_usd}–{self.vip_amounts.max_usd} $",
+            f"👥 Воркеры пост: {self.worker_amounts.min_usd}–"
+            f"{self.worker_amounts.max_usd} $",
+            f"💎 VIP день: {self.vip_daily.min_usd}–{self.vip_daily.max_usd} $",
+            f"📊 Воркеры день: {self.default_limits.min_usd}–"
+            f"{self.default_limits.max_usd} $",
             "",
             "Сегодня по юзернеймам ($):",
         ]
