@@ -23,6 +23,24 @@ def test_profit_split_example_90() -> None:
     assert "Профит: Воркер 63$ / Куратор 27$" in text
 
 
+def test_owner_and_curator_get_flat_profit() -> None:
+    owner, _ = render_random_post(username="@kopimastera", amount=90)
+    assert "Профит: 90$" in owner
+    assert "Воркер 63$" not in owner
+    assert "/ Куратор" not in owner
+
+    curator, _ = render_random_post(username="@Taynodaro", amount=90)
+    assert "Профит: 90$" in curator
+    assert "Воркер 63$" not in curator
+
+
+def test_new_usernames_in_default_pool() -> None:
+    from workfeed.templates import DEFAULT_USERNAMES
+
+    for name in ("@pavlik_chernovorec", "@danuton", "@Claps555"):
+        assert name in DEFAULT_USERNAMES
+
+
 def test_legacy_time_template_upgraded(tmp_path: Path) -> None:
     import json
 
@@ -76,8 +94,7 @@ def test_custom_template_time_line_upgraded(tmp_path: Path) -> None:
     store = WorkfeedStore.load(path)
     assert "{time}" not in store.post_template
     assert "emoji-id=\"1\"" in store.post_template
-    assert "{worker_amount}" in store.post_template
-    assert "{curator}" in store.post_template
+    assert "{profit}" in store.post_template
     text, _ = render_random_post(username="@u", amount=100, template=store.post_template)
     assert "мин назад" not in text
     assert "Профит: Воркер 70$ / Куратор 30$" in text
@@ -152,3 +169,28 @@ def test_premium_emoji_html_template_roundtrip(tmp_path: Path) -> None:
     )
     assert 'emoji-id="5368324170671202286"' in text
     assert "@Taynodaro" in text
+
+
+def test_live_split_template_flattens_for_curator() -> None:
+    tmpl = (
+        "ВОРК\n"
+        "Воркер: {username}\n"
+        "┠ Сумма: {amount}$\n"
+        "┠ Профит: Воркер {worker_amount}"
+        '<tg-emoji emoji-id="5409048419211682843">💵</tg-emoji>'
+        " / Куратор {curator_amount}"
+        '<tg-emoji emoji-id="5409048419211682843">💵</tg-emoji>\n'
+    )
+    from workfeed.templates import normalize_profit_line
+
+    upgraded = normalize_profit_line(tmpl)
+    assert "{profit}" in upgraded
+    text, _ = render_random_post(
+        username="@Taynodaro", amount=90, template=upgraded
+    )
+    assert "Профит: 90$" in text
+    assert "Воркер 63$" not in text
+    worker_text, _ = render_random_post(
+        username="@danuton", amount=90, template=upgraded
+    )
+    assert "Профит: Воркер 63$ / Куратор 27$" in worker_text

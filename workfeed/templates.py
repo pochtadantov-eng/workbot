@@ -26,7 +26,8 @@ WORKER_PERCENT = 70
 CURATOR_PERCENT = 30
 DEFAULT_CURATOR = "@Taynodaro"
 
-PROFIT_LINE = "Профит: Воркер {worker_amount}$ / Куратор {curator_amount}$"
+# Filled at render-time: either «Воркер 63$ / Куратор 27$» or just «90$».
+PROFIT_PLACEHOLDER = "{profit}"
 
 POST_TEMPLATE = (
     "💰 <b>ВОРК</b>\n"
@@ -34,7 +35,7 @@ POST_TEMPLATE = (
     "👤 Воркер: {username}\n"
     "📂 Направление: <b>{direction}</b>\n"
     "💵 Сумма: <b>$ {amount}</b>\n"
-    f"💸 {PROFIT_LINE}\n"
+    f"💸 Профит: {PROFIT_PLACEHOLDER}\n"
     "🧑‍🏫 Куратор: {curator}\n"
     "\n"
     "GREEN PROJECT"
@@ -61,6 +62,15 @@ DEFAULT_DIRECTIONS = (
 DEFAULT_USERNAMES = (
     "@kopimastera",
     "@Taynodaro",
+    "@pavlik_chernovorec",
+    "@danuton",
+    "@Claps555",
+)
+
+# These get the full top-up sum in «Профит», without 70/30 curator cut.
+DEFAULT_NO_SPLIT_USERNAMES = (
+    "@kopimastera",
+    "@Taynodaro",
 )
 
 # Profit amounts in USD shown in channel posts.
@@ -79,6 +89,7 @@ TEMPLATE_FORMAT_FIELDS = (
     "curator_percent",
     "worker_amount",
     "curator_amount",
+    "profit",
 )
 
 
@@ -90,14 +101,17 @@ def _fmt_money(value: int) -> str:
     return f"{int(value):,}".replace(",", " ")
 
 
+def _norm_username(username: str) -> str:
+    name = (username or "").strip()
+    if not name.startswith("@"):
+        name = "@" + name.lstrip("@")
+    return name
+
+
 def load_usernames() -> tuple[str, ...]:
     raw = os.getenv("WORKFEED_USERNAMES", "").strip()
     if raw:
-        names = []
-        for item in _split_csv(raw):
-            if not item.startswith("@"):
-                item = "@" + item.lstrip("@")
-            names.append(item)
+        names = [_norm_username(item) for item in _split_csv(raw)]
         return tuple(names) or DEFAULT_USERNAMES
     return DEFAULT_USERNAMES
 
@@ -111,9 +125,21 @@ def load_directions() -> tuple[str, ...]:
 
 def load_curator() -> str:
     raw = os.getenv("WORKFEED_CURATOR", "").strip() or DEFAULT_CURATOR
-    if not raw.startswith("@"):
-        raw = "@" + raw.lstrip("@")
-    return raw
+    return _norm_username(raw)
+
+
+def load_no_split_usernames() -> frozenset[str]:
+    """Owner + curator (and optional env list) — full sum, no curator cut."""
+    names = {_norm_username(u).casefold() for u in DEFAULT_NO_SPLIT_USERNAMES}
+    names.add(load_curator().casefold())
+    raw = os.getenv("WORKFEED_NO_SPLIT_USERNAMES", "").strip()
+    for item in _split_csv(raw):
+        names.add(_norm_username(item).casefold())
+    return frozenset(names)
+
+
+def skips_curator_split(username: str) -> bool:
+    return _norm_username(username).casefold() in load_no_split_usernames()
 
 
 def load_worker_percent() -> int:
@@ -133,6 +159,21 @@ def split_profit(total: int, worker_percent: int | None = None) -> tuple[int, in
     return wp, cp, worker_usd, curator_usd
 
 
+def format_profit(
+    total: int,
+    *,
+    username: str,
+    dollar: str = "$",
+) -> tuple[str, int, int, int, int]:
+    """Build profit text + split numbers. No-split users get the full top-up only."""
+    total_i = int(total)
+    if skips_curator_split(username):
+        return f"{total_i}{dollar}", 100, 0, total_i, 0
+    wp, cp, worker_usd, curator_usd = split_profit(total_i, load_worker_percent())
+    text = f"Воркер {worker_usd}{dollar} / Куратор {curator_usd}{dollar}"
+    return text, wp, cp, worker_usd, curator_usd
+
+
 def is_legacy_time_template(template: str) -> bool:
     """Only the stock default with «Время» — never wipe a custom premium template."""
     text = (template or "").strip()
@@ -140,39 +181,37 @@ def is_legacy_time_template(template: str) -> bool:
 
 
 def _branch_profit_block() -> str:
-    return f"┠ {PROFIT_LINE}\n┠ Куратор: {{curator}}"
+    return f"┠ Профит: {PROFIT_PLACEHOLDER}"
 
 
 def normalize_profit_line(template: str) -> str:
-    """Force the channel profit line to «Воркер X$ / Куратор Y$» (70/30)."""
+    """Use {{profit}} so no-split users can show a flat top-up sum."""
     text = template or ""
+    if "{profit}" in text:
+        return text
     desired = _branch_profit_block()
-    # Old verbose split line (with or without tree prefix).
     patterns = (
+        # Current live / short split with optional premium-dollar emoji after amounts.
+        r"┠ Профит:\s*Воркер\s*\{worker_amount\}(?:\$|<tg-emoji[^>]*>[^<]*</tg-emoji>)?\s*/\s*"
+        r"Куратор\s*\{curator_amount\}(?:\$|<tg-emoji[^>]*>[^<]*</tg-emoji>)?"
+        r"(?:\n┠ Куратор: \{curator\})?",
+        r"💸 Профит:\s*Воркер\s*\{worker_amount\}\$\s*/\s*Куратор\s*\{curator_amount\}\$"
+        r"(?:\n🧑‍🏫 Куратор: \{curator\})?",
+        r"Профит:\s*Воркер\s*\{worker_amount\}\$\s*/\s*Куратор\s*\{curator_amount\}\$",
         r"┠ Профит: тебе \{worker_percent\}% \(\$ \{worker_amount\}\) · "
         r"куратор \{curator_percent\}% \(\$ \{curator_amount\}\)"
         r"(?:\n┠ Куратор: \{curator\})?",
         r"💸 Профит: тебе <b>\{worker_percent\}%</b> \(\$ \{worker_amount\}\) · "
         r"куратор <b>\{curator_percent\}%</b> \(\$ \{curator_amount\}\)",
-        r"Профит: тебе \{worker_percent\}% \(\$ \{worker_amount\}\) · "
-        r"куратор \{curator_percent\}% \(\$ \{curator_amount\}\)"
-        r"(?:\n(?:🧑‍🏫 |┠ )?Куратор: \{curator\})?",
     )
     for pattern in patterns:
         if re.search(pattern, text):
             return re.sub(pattern, desired, text, count=1)
-    # Already short form but wrong wording / missing $ placement.
-    short = (
-        r"┠ Профит:.*\{worker_amount\}.*\{curator_amount\}.*"
-        r"(?:\n┠ Куратор: \{curator\})?"
-    )
-    if re.search(short, text) and "Воркер {worker_amount}$ / Куратор {curator_amount}$" not in text:
-        return re.sub(short, desired, text, count=1)
     return text
 
 
 def upgrade_time_placeholder(template: str) -> str:
-    """Replace a dedicated time line with explicit 70/30 curator split."""
+    """Replace a dedicated time line with the profit placeholder."""
     text = normalize_profit_line(template or "")
     if "{time}" not in text:
         return text
@@ -185,10 +224,29 @@ def upgrade_time_placeholder(template: str) -> str:
     ):
         if old in text:
             return text.replace(old, profit_line, 1)
-    # Whole line is only {time}
     if re.search(r"(?m)^[ \t]*\{time\}[ \t]*$", text):
         return re.sub(r"(?m)^[ \t]*\{time\}[ \t]*$", profit_line, text, count=1)
     return text
+
+
+def flatten_rendered_profit(text: str, *, amount: int, username: str) -> str:
+    """Fallback: collapse an already-rendered split line for no-split users."""
+    if not skips_curator_split(username):
+        return text
+    pattern = (
+        r"(Профит:\s*)Воркер\s+\d+"
+        r"((?:\s*<tg-emoji[^>]*>[^<]*</tg-emoji>|\s*\$)?)"
+        r"\s*/\s*Куратор\s+\d+"
+        r"(?:\s*<tg-emoji[^>]*>[^<]*</tg-emoji>|\s*\$)?"
+    )
+
+    def _repl(match: re.Match[str]) -> str:
+        suffix = match.group(2) or "$"
+        if not suffix.strip():
+            suffix = "$"
+        return f"{match.group(1)}{int(amount)}{suffix}"
+
+    return re.sub(pattern, _repl, text, count=1)
 
 
 def random_work_fields(
@@ -208,20 +266,22 @@ def random_work_fields(
     if not chosen.startswith("@"):
         chosen = "@" + chosen.lstrip("@")
     value = amount if amount is not None else random.choice(AMOUNT_CHOICES)
-    wp, cp, worker_usd, curator_usd = split_profit(int(value), load_worker_percent())
+    profit, wp, cp, worker_usd, curator_usd = format_profit(
+        int(value), username=chosen
+    )
     return {
         "username": chosen,
         "direction": random.choice(dirs),
         "amount": _fmt_money(int(value)),
         "amount_int": str(int(value)),
-        # kept so старые шаблоны с {time} не падают — вместо «N мин назад»
-        "time": f"{wp}% / куратор {cp}%",
+        # kept so старые шаблоны с {time} не падают
+        "time": profit,
         "curator": load_curator(),
         "worker_percent": str(wp),
         "curator_percent": str(cp),
-        # Plain ints so the line reads «Воркер 63$ / Куратор 27$».
         "worker_amount": str(worker_usd),
         "curator_amount": str(curator_usd),
+        "profit": profit,
     }
 
 
@@ -242,9 +302,11 @@ def render_random_post(
         now=now,
     )
     amount_int = int(fields.pop("amount_int"))
+    chosen = fields["username"]
     tmpl = template or os.getenv("WORKFEED_POST_TEMPLATE", "").strip() or POST_TEMPLATE
     try:
         body = tmpl.format(**fields)
     except KeyError:
         body = POST_TEMPLATE.format(**fields)
+    body = flatten_rendered_profit(body, amount=amount_int, username=chosen)
     return body, amount_int

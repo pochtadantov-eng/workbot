@@ -314,7 +314,7 @@ async def ask_template(
         "<code>{username}</code> — воркер\n"
         "<code>{direction}</code> — направление\n"
         "<code>{amount}</code> — сумма\n"
-        "<code>{worker_percent}</code> / <code>{curator_percent}</code> — доли\n"
+        "<code>{profit}</code> — профит (70/30 или просто сумма для тебя/куратора)\n"
         "<code>{worker_amount}</code> / <code>{curator_amount}</code> — $ доли\n"
         "<code>{curator}</code> — куратор\n"
         "\n"
