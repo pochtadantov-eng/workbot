@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from workfeed.store import WorkfeedStore
-from workfeed.templates import AMOUNT_CHOICES, render_random_post
+from workfeed.templates import AMOUNT_CHOICES, POST_TEMPLATE, render_random_post
 
 
 def test_random_post_uses_dollars() -> None:
@@ -44,3 +44,26 @@ def test_load_settings_usd_defaults(
     settings = config.load_settings()
     assert settings.daily_min == 100
     assert settings.daily_max == 800
+
+
+def test_custom_post_template_persists(tmp_path: Path) -> None:
+    path = tmp_path / "wf.json"
+    store = WorkfeedStore.load(path)
+    assert store.post_template == POST_TEMPLATE
+    custom = "Воркер {username} сделал {direction} на ${amount} ({time})"
+    store.set_post_template(custom)
+    reloaded = WorkfeedStore.load(path)
+    assert reloaded.post_template == custom
+    text, amount = render_random_post(
+        username="@kopimastera", amount=120, template=reloaded.post_template
+    )
+    assert "@kopimastera" in text
+    assert "120" in text
+    assert amount == 120
+    assert "ВОРК" not in text
+
+
+def test_invalid_template_rejected(tmp_path: Path) -> None:
+    store = WorkfeedStore.load(tmp_path / "wf.json")
+    with pytest.raises(ValueError):
+        store.set_post_template("bad {unknown_field}")

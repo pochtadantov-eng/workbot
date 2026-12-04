@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from workfeed.templates import POST_TEMPLATE
+
 
 def _today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
@@ -37,6 +39,7 @@ class WorkfeedStore:
     user_limits: dict[str, UserDayLimits] = field(default_factory=dict)
     # date -> username -> dollars posted today
     daily_amounts: dict[str, dict[str, int]] = field(default_factory=dict)
+    post_template: str = field(default_factory=lambda: POST_TEMPLATE)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @classmethod
@@ -98,6 +101,9 @@ class WorkfeedStore:
                 str(day): {_norm_user(u): int(c) for u, c in users.items()}
                 for day, users in amounts.items()
             }
+            tmpl = str(raw.get("post_template") or "").strip()
+            if tmpl:
+                store.post_template = tmpl
         store._normalize_interval()
         store._normalize_limits(store.default_limits)
         for lim in store.user_limits.values():
@@ -129,6 +135,7 @@ class WorkfeedStore:
                 "default_limits": asdict(self.default_limits),
                 "user_limits": {k: asdict(v) for k, v in self.user_limits.items()},
                 "daily_amounts": self.daily_amounts,
+                "post_template": self.post_template,
             }
             self.path.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -151,6 +158,27 @@ class WorkfeedStore:
         limits = UserDayLimits(min_usd, max_usd)
         self._normalize_limits(limits)
         self.user_limits[key] = limits
+        self.save()
+
+    def set_post_template(self, template: str) -> None:
+        text = (template or "").strip()
+        if not text:
+            raise ValueError("Шаблон пустой")
+        # Must be able to format with the four fields.
+        try:
+            text.format(
+                username="@test",
+                direction="Heleket REF",
+                amount="100",
+                time="сейчас",
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(
+                "В шаблоне можно использовать только {username}, "
+                "{direction}, {amount}, {time}. "
+                f"Ошибка: {exc}"
+            ) from exc
+        self.post_template = text
         self.save()
 
     def limits_for(self, username: str) -> UserDayLimits:

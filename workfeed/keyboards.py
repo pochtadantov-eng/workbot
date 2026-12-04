@@ -7,6 +7,7 @@ BTN_STATUS = "ℹ️ Статус"
 BTN_INTERVAL = "⏱ Интервал"
 BTN_LIMITS = "📊 Лимиты"
 BTN_USER_LIMITS = "👤 Лимит юзера"
+BTN_TEMPLATE = "📝 Шаблон поста"
 
 
 def admin_reply_keyboard(*, paused: bool) -> ReplyKeyboardMarkup:
@@ -22,6 +23,7 @@ def admin_reply_keyboard(*, paused: bool) -> ReplyKeyboardMarkup:
                 KeyboardButton(text=BTN_LIMITS),
             ],
             [KeyboardButton(text=BTN_USER_LIMITS)],
+            [KeyboardButton(text=BTN_TEMPLATE)],
         ],
         resize_keyboard=True,
         is_persistent=True,

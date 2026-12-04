@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -13,13 +15,14 @@ from workfeed.keyboards import (
     BTN_POST_NOW,
     BTN_RESUME,
     BTN_STATUS,
+    BTN_TEMPLATE,
     BTN_USER_LIMITS,
     admin_reply_keyboard,
 )
 from workfeed.scheduler import AutoPoster
 from workfeed.states import WorkfeedSettings
 from workfeed.store import WorkfeedStore
-from workfeed.templates import WELCOME, load_usernames
+from workfeed.templates import POST_TEMPLATE, WELCOME, load_usernames
 
 router = Router(name="workfeed")
 
@@ -277,5 +280,63 @@ async def set_user_limits(
     await message.answer(
         f"✅ {username if username.startswith('@') else '@'+username}: "
         f"{lim.min_usd}–{lim.max_usd} $/день.",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("template"))
+@router.message(F.text == BTN_TEMPLATE)
+async def ask_template(
+    message: Message, state: FSMContext, settings: Settings, store: WorkfeedStore
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_template)
+    current = html.escape(store.post_template)
+    await message.answer(
+        "📝 <b>Шаблон сообщения о ворке</b>\n"
+        "\n"
+        "Сейчас:\n"
+        f"<pre>{current}</pre>\n"
+        "\n"
+        "Пришли новый текст целиком. Плейсхолдеры:\n"
+        "<code>{username}</code> — воркер\n"
+        "<code>{direction}</code> — направление\n"
+        "<code>{amount}</code> — сумма\n"
+        "<code>{time}</code> — время\n"
+        "\n"
+        "Можно HTML-теги Telegram (<code>&lt;b&gt;</code> и т.п.).\n"
+        "Чтобы вернуть дефолт — пришли: <code>сброс</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_template)
+async def set_template(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    raw = (message.text or "").strip()
+    if not raw:
+        await message.answer("Пришли текст шаблона или <code>сброс</code>.", parse_mode="HTML")
+        return
+    if raw.casefold() in {"сброс", "reset", "default"}:
+        raw = POST_TEMPLATE
+    try:
+        store.set_post_template(raw)
+    except ValueError as exc:
+        await message.answer(f"❌ {exc}")
+        return
+    await state.clear()
+    preview = html.escape(store.post_template)
+    await message.answer(
+        "✅ Шаблон сохранён. Дальше посты пойдут в таком виде:\n"
+        f"<pre>{preview}</pre>",
+        parse_mode="HTML",
         reply_markup=admin_reply_keyboard(paused=poster.paused),
     )

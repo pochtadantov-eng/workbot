@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class AutoPoster:
-    """Background loop: same template, amounts in ₽ within daily username caps."""
+    """Background loop: same template, amounts in $ within daily username caps."""
 
     settings: Settings
     store: WorkfeedStore
@@ -70,7 +70,11 @@ class AutoPoster:
                 "Подними лимиты или подожди завтра."
             )
         username, amount = picked
-        text, amount_int = render_random_post(username=username, amount=amount)
+        text, amount_int = render_random_post(
+            username=username,
+            amount=amount,
+            template=self.store.post_template,
+        )
         await bot.send_message(
             self.settings.channel_id,
             text,
