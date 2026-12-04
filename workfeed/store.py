@@ -131,7 +131,7 @@ class WorkfeedStore:
             if tmpl and not is_legacy_time_template(tmpl):
                 store.post_template = upgrade_time_placeholder(tmpl)
             else:
-                # Drop stock «Время» default in favour of 70/30 curator split.
+                # Restore premium <tg-emoji> default (plain Unicode was showing in channel).
                 store.post_template = POST_TEMPLATE
 
             store.vip_amounts = store._load_amount_range(

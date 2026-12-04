@@ -27,22 +27,26 @@ WORKER_PERCENT = 70
 CURATOR_PERCENT = 30
 DEFAULT_CURATOR = "@Taynodaro"
 
-# Filled at render-time: either «Воркер 63$ / Куратор 27$» or just «90$».
+# Filled at render-time: either «Воркер 63💵 / Куратор 27💵» or just «90💵».
 PROFIT_PLACEHOLDER = "{profit}"
 
+# Premium custom emoji IDs from the GREEN PROJECT pack (fallback glyphs for non‑Premium).
+PREMIUM_MONEY = '<tg-emoji emoji-id="5787632176988165361">💰</tg-emoji>'
+PREMIUM_USER = '<tg-emoji emoji-id="6032994772321309200">👤</tg-emoji>'
+PREMIUM_DOLLAR = '<tg-emoji emoji-id="5409048419211682843">💵</tg-emoji>'
+PREMIUM_LIKE = '<tg-emoji emoji-id="5766933926429854499">👍</tg-emoji>'
+
 POST_TEMPLATE = (
-    "💰 <b>ВОРК</b>\n"
+    f"{PREMIUM_MONEY} ВОРК\n"
     "\n"
-    "👤 Воркер: {username}\n"
-    "📂 Направление: <b>{direction}</b>\n"
-    "💵 Сумма: <b>$ {amount}</b>\n"
-    f"💸 Профит: {PROFIT_PLACEHOLDER}\n"
-    "🧑‍🏫 Куратор: {curator}\n"
-    "\n"
-    "GREEN PROJECT"
+    f"{PREMIUM_USER} Воркер: {{username}}\n"
+    "┠ Направление: {direction}\n"
+    f"┠ Сумма: {{amount}}{PREMIUM_DOLLAR}\n"
+    f"┠ Профит: {PROFIT_PLACEHOLDER}\n"
+    f"Комьюнити: GREEN PROJECT {PREMIUM_LIKE}"
 )
 
-# Old default — upgrade stored copies on load.
+# Old defaults — upgrade stored copies on load.
 LEGACY_POST_TEMPLATE = (
     "💰 <b>ВОРК</b>\n"
     "\n"
@@ -50,6 +54,18 @@ LEGACY_POST_TEMPLATE = (
     "📂 Направление: <b>{direction}</b>\n"
     "💵 Сумма: <b>$ {amount}</b>\n"
     "🕐 Время: {time}\n"
+    "\n"
+    "GREEN PROJECT"
+)
+
+PLAIN_POST_TEMPLATE = (
+    "💰 <b>ВОРК</b>\n"
+    "\n"
+    "👤 Воркер: {username}\n"
+    "📂 Направление: <b>{direction}</b>\n"
+    "💵 Сумма: <b>$ {amount}</b>\n"
+    "💸 Профит: {profit}\n"
+    "🧑‍🏫 Куратор: {curator}\n"
     "\n"
     "GREEN PROJECT"
 )
@@ -164,21 +180,34 @@ def format_profit(
     total: int,
     *,
     username: str,
-    dollar: str = "$",
+    dollar: str | None = None,
 ) -> tuple[str, int, int, int, int]:
     """Build profit text + split numbers. No-split users get the full top-up only."""
+    mark = PREMIUM_DOLLAR if dollar is None else dollar
     total_i = int(total)
     if skips_curator_split(username):
-        return f"{total_i}{dollar}", 100, 0, total_i, 0
+        return f"{total_i}{mark}", 100, 0, total_i, 0
     wp, cp, worker_usd, curator_usd = split_profit(total_i, load_worker_percent())
-    text = f"Воркер {worker_usd}{dollar} / Куратор {curator_usd}{dollar}"
+    text = f"Воркер {worker_usd}{mark} / Куратор {curator_usd}{mark}"
     return text, wp, cp, worker_usd, curator_usd
 
 
 def is_legacy_time_template(template: str) -> bool:
-    """Only the stock default with «Время» — never wipe a custom premium template."""
+    """Stock templates without premium emoji — restore the premium default."""
     text = (template or "").strip()
-    return bool(text) and text == LEGACY_POST_TEMPLATE.strip()
+    if not text:
+        return True
+    if text in {LEGACY_POST_TEMPLATE.strip(), PLAIN_POST_TEMPLATE.strip()}:
+        return True
+    # Old stock posts that fell back to plain Unicode emoji (no <tg-emoji>).
+    if (
+        "tg-emoji" not in text
+        and "ВОРК" in text
+        and "{username}" in text
+        and (text.startswith("💰") or "💰 <b>ВОРК</b>" in text)
+    ):
+        return True
+    return False
 
 
 def _branch_profit_block() -> str:
