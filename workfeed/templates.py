@@ -26,14 +26,15 @@ WORKER_PERCENT = 70
 CURATOR_PERCENT = 30
 DEFAULT_CURATOR = "@Taynodaro"
 
+PROFIT_LINE = "Профит: Воркер {worker_amount}$ / Куратор {curator_amount}$"
+
 POST_TEMPLATE = (
     "💰 <b>ВОРК</b>\n"
     "\n"
     "👤 Воркер: {username}\n"
     "📂 Направление: <b>{direction}</b>\n"
     "💵 Сумма: <b>$ {amount}</b>\n"
-    "💸 Профит: тебе <b>{worker_percent}%</b> ($ {worker_amount}) · "
-    "куратор <b>{curator_percent}%</b> ($ {curator_amount})\n"
+    f"💸 {PROFIT_LINE}\n"
     "🧑‍🏫 Куратор: {curator}\n"
     "\n"
     "GREEN PROJECT"
@@ -138,16 +139,44 @@ def is_legacy_time_template(template: str) -> bool:
     return bool(text) and text == LEGACY_POST_TEMPLATE.strip()
 
 
+def _branch_profit_block() -> str:
+    return f"┠ {PROFIT_LINE}\n┠ Куратор: {{curator}}"
+
+
+def normalize_profit_line(template: str) -> str:
+    """Force the channel profit line to «Воркер X$ / Куратор Y$» (70/30)."""
+    text = template or ""
+    desired = _branch_profit_block()
+    # Old verbose split line (with or without tree prefix).
+    patterns = (
+        r"┠ Профит: тебе \{worker_percent\}% \(\$ \{worker_amount\}\) · "
+        r"куратор \{curator_percent\}% \(\$ \{curator_amount\}\)"
+        r"(?:\n┠ Куратор: \{curator\})?",
+        r"💸 Профит: тебе <b>\{worker_percent\}%</b> \(\$ \{worker_amount\}\) · "
+        r"куратор <b>\{curator_percent\}%</b> \(\$ \{curator_amount\}\)",
+        r"Профит: тебе \{worker_percent\}% \(\$ \{worker_amount\}\) · "
+        r"куратор \{curator_percent\}% \(\$ \{curator_amount\}\)"
+        r"(?:\n(?:🧑‍🏫 |┠ )?Куратор: \{curator\})?",
+    )
+    for pattern in patterns:
+        if re.search(pattern, text):
+            return re.sub(pattern, desired, text, count=1)
+    # Already short form but wrong wording / missing $ placement.
+    short = (
+        r"┠ Профит:.*\{worker_amount\}.*\{curator_amount\}.*"
+        r"(?:\n┠ Куратор: \{curator\})?"
+    )
+    if re.search(short, text) and "Воркер {worker_amount}$ / Куратор {curator_amount}$" not in text:
+        return re.sub(short, desired, text, count=1)
+    return text
+
+
 def upgrade_time_placeholder(template: str) -> str:
     """Replace a dedicated time line with explicit 70/30 curator split."""
-    text = template or ""
+    text = normalize_profit_line(template or "")
     if "{time}" not in text:
         return text
-    profit_line = (
-        "┠ Профит: тебе {worker_percent}% ($ {worker_amount}) · "
-        "куратор {curator_percent}% ($ {curator_amount})\n"
-        "┠ Куратор: {curator}"
-    )
+    profit_line = _branch_profit_block()
     for old in (
         "🕐 Время: {time}",
         "Время: {time}",
@@ -190,8 +219,9 @@ def random_work_fields(
         "curator": load_curator(),
         "worker_percent": str(wp),
         "curator_percent": str(cp),
-        "worker_amount": _fmt_money(worker_usd),
-        "curator_amount": _fmt_money(curator_usd),
+        # Plain ints so the line reads «Воркер 63$ / Куратор 27$».
+        "worker_amount": str(worker_usd),
+        "curator_amount": str(curator_usd),
     }
 
 

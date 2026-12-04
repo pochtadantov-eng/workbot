@@ -13,11 +13,14 @@ def test_random_post_uses_dollars() -> None:
     assert "150" in text
     assert amount == 150
     assert "мин назад" not in text
-    assert "70%" in text
-    assert "30%" in text
-    assert "105" in text  # 70% of 150
-    assert "45" in text  # 30% of 150
+    assert "Профит: Воркер 105$ / Куратор 45$" in text
     assert "@Taynodaro" in text
+
+
+def test_profit_split_example_90() -> None:
+    text, amount = render_random_post(username="@w", amount=90)
+    assert amount == 90
+    assert "Профит: Воркер 63$ / Куратор 27$" in text
 
 
 def test_legacy_time_template_upgraded(tmp_path: Path) -> None:
@@ -73,11 +76,11 @@ def test_custom_template_time_line_upgraded(tmp_path: Path) -> None:
     store = WorkfeedStore.load(path)
     assert "{time}" not in store.post_template
     assert "emoji-id=\"1\"" in store.post_template
-    assert "{worker_percent}" in store.post_template
+    assert "{worker_amount}" in store.post_template
     assert "{curator}" in store.post_template
     text, _ = render_random_post(username="@u", amount=100, template=store.post_template)
     assert "мин назад" not in text
-    assert "70%" in text and "30%" in text
+    assert "Профит: Воркер 70$ / Куратор 30$" in text
 
 
 def test_amount_choices_are_usd() -> None:
