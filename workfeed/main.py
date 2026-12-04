@@ -41,8 +41,8 @@ async def run() -> None:
         settings.auto_post,
         store.interval_min_minutes,
         store.interval_max_minutes,
-        store.default_limits.min_posts,
-        store.default_limits.max_posts,
+        store.default_limits.min_rub,
+        store.default_limits.max_rub,
         settings.store_path,
     )
 
