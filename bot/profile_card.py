@@ -10,15 +10,18 @@ from bot.db import Member, TopUp
 DEFAULT_BG = Path(__file__).resolve().parent / "assets" / "profile_bg.jpg"
 CARD_SIZE = (800, 313)
 
-# Avatar fills the old yellow photo slot inside the white brackets.
-AVATAR_BOX = (54, 54, 254, 254)
-AVATAR_RADIUS = 22
+# Avatar must fully cover the old yellow photo (orig ~55..257); stretch a few
+# px past it so no underlay peeks on the right/bottom edges.
+AVATAR_BOX = (50, 50, 262, 262)
+AVATAR_RADIUS = 20
+# Hard wipe of the yellow slot BEFORE the rounded avatar (rounded cover alone
+# leaves yellow in the corners outside the mask).
+YELLOW_KILL = (48, 48, 264, 264)
 
-# Header clear/text stay to the RIGHT of the avatar AND its white corner brackets
-# (brackets live ~x=267..281). Clearing into that zone leaves a white stub and
-# hides the top-right corner.
+# Clear original banner header text only past the white corner brackets
+# (brackets ~x=267..281, y~31..55). New stacked text sits just after the avatar.
 HEADER_CLEAR = (286, 28, 680, 145)
-HEADER_X = 288  # column, left-aligned, as close as brackets allow
+HEADER_X = 270  # column, left-aligned, tight against the avatar frame
 HEADER_Y = 48
 
 # Tight wipe of original "$ 0" only — never paste/replace the whole plaque.
@@ -128,17 +131,17 @@ def render_profile_card(
     del topups
     bg = _load_background(background_bytes)
 
-    # 1) Clear old header text ONLY to the right of the avatar slot.
+    # 1) Clear old header text ONLY past the white corner brackets.
     assert HEADER_CLEAR[0] >= AVATAR_BOX[2], "header clear must not overlap avatar"
     header_sample = bg.getpixel((290, 20))[:3]
     _cover_box(bg, HEADER_CLEAR, header_sample)
 
-    # 2) Avatar — rounded cover-fit into the previous photo slot.
+    # 2) Kill yellow underlay with a hard rect, then stretch rounded avatar over it.
     left, top, right, bottom = AVATAR_BOX
     size = min(right - left, bottom - top)
     radius = AVATAR_RADIUS
     slot_bg = bg.getpixel((30, 30))[:3]
-    _cover_box(bg, AVATAR_BOX, slot_bg, radius=radius)
+    _cover_box(bg, YELLOW_KILL, slot_bg, radius=0)
 
     avatar_img = None
     if avatar_bytes:
