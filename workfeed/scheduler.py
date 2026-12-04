@@ -10,6 +10,7 @@ from aiogram import Bot
 from workfeed.config import Settings
 from workfeed.store import WorkfeedStore
 from workfeed.templates import load_usernames, render_random_post
+from workfeed.user_poster import UserChannelPoster
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ class AutoPoster:
     settings: Settings
     store: WorkfeedStore
     paused: bool = False
+    user_poster: UserChannelPoster | None = None
     _task: asyncio.Task | None = field(default=None, repr=False)
 
     @property
@@ -39,10 +41,11 @@ class AutoPoster:
             return
         self._task = asyncio.create_task(self._loop(bot), name="workfeed-auto-post")
         log.info(
-            "Auto-post ON every %s–%s min → %s",
+            "Auto-post ON every %s–%s min → %s (user_poster=%s)",
             self.store.interval_min_minutes,
             self.store.interval_max_minutes,
             self.settings.channel_id,
+            bool(self.user_poster),
         )
 
     def stop(self) -> None:
@@ -60,6 +63,23 @@ class AutoPoster:
             return None
         return username, amount
 
+    async def _deliver(self, bot: Bot, text: str) -> None:
+        """Prefer Telethon user client so channel keeps premium emoji."""
+        if self.user_poster is not None:
+            try:
+                await self.user_poster.send_html(text)
+                return
+            except Exception:
+                log.exception(
+                    "User poster failed; falling back to bot API (emoji may be plain)"
+                )
+        await bot.send_message(
+            self.settings.channel_id,
+            text,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+
     async def publish_once(self, bot: Bot) -> str:
         picked = self.pick_username_and_amount()
         if picked is None:
@@ -73,12 +93,7 @@ class AutoPoster:
             amount=amount,
             template=self.store.post_template,
         )
-        await bot.send_message(
-            self.settings.channel_id,
-            text,
-            parse_mode="HTML",
-            disable_web_page_preview=True,
-        )
+        await self._deliver(bot, text)
         self.store.record_amount(username, amount_int)
         log.info(
             "Published $%s for %s to %s",

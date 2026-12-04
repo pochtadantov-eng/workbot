@@ -24,6 +24,11 @@ class Settings:
     daily_min: int
     daily_max: int
     store_path: Path
+    # Optional Premium user client (Telethon) — keeps custom emoji in channels.
+    tg_api_id: int | None
+    tg_api_hash: str | None
+    tg_session_string: str | None
+    tg_session_path: Path | None
 
     def is_admin(self, user_id: int | None, username: str | None = None) -> bool:
         if user_id is not None and user_id in self.admin_ids:
@@ -102,6 +107,15 @@ def load_settings() -> Settings:
         os.getenv("WORKFEED_STORE_PATH", "data/workfeed_settings.json")
     ).expanduser()
 
+    api_id_raw = os.getenv("WORKFEED_TG_API_ID", "").strip()
+    tg_api_id = int(api_id_raw) if api_id_raw else None
+    tg_api_hash = os.getenv("WORKFEED_TG_API_HASH", "").strip() or None
+    tg_session_string = os.getenv("WORKFEED_TG_SESSION", "").strip() or None
+    session_path_raw = os.getenv(
+        "WORKFEED_TG_SESSION_PATH", "data/workfeed_user"
+    ).strip()
+    tg_session_path = Path(session_path_raw).expanduser() if session_path_raw else None
+
     return Settings(
         bot_token=token,
         channel_id=channel,
@@ -113,4 +127,8 @@ def load_settings() -> Settings:
         daily_min=daily_min,
         daily_max=daily_max,
         store_path=store_path,
+        tg_api_id=tg_api_id,
+        tg_api_hash=tg_api_hash,
+        tg_session_string=tg_session_string,
+        tg_session_path=tg_session_path,
     )
