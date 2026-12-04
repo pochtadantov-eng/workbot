@@ -103,9 +103,14 @@ async def _dispatch_admin_reply_button(
             message, welcome, reply_markup=apply_keyboard(button)
         )
     elif plain == BTN_HIDE_ADMIN:
+        from bot.member_texts import BTN_MENU
+
+        menu_label = html_to_plain(await store.get_text("btn_menu")).strip() or BTN_MENU
         await message.answer(
-            "🙈 Панель скрыта.\nВернуть: /admin",
-            reply_markup=remove_reply_keyboard(),
+            "🙈 Полная панель скрыта.\n"
+            "Внизу остались «Меню» и «Админ панель».\n"
+            "Полную панель: /admin",
+            reply_markup=member_bottom_keyboard(menu_label, include_admin=True),
         )
 
 
@@ -207,15 +212,20 @@ async def reply_admin_panel(
 async def reply_hide_admin(
     message: Message,
     state: FSMContext,
+    store: ApplicationStore,
     settings: Settings,
 ) -> None:
     if not await _ensure_admin(message.from_user, settings):
         return
     await state.clear()
+    from bot.member_texts import BTN_MENU
+
+    menu_label = html_to_plain(await store.get_text("btn_menu")).strip() or BTN_MENU
     await message.answer(
-        "🙈 Панель скрыта.\n"
-        "Вернуть: /admin",
-        reply_markup=remove_reply_keyboard(),
+        "🙈 Полная панель скрыта.\n"
+        "Внизу остались «Меню» и «Админ панель».\n"
+        "Полную панель: /admin",
+        reply_markup=member_bottom_keyboard(menu_label, include_admin=True),
     )
 
 

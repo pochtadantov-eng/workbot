@@ -15,8 +15,7 @@ async def _label(store: ApplicationStore, key: str):
 
 
 async def member_menu_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
-    """Inline work-menu buttons under the main-menu message."""
-    menu = await _label(store, "btn_menu")
+    """Inline work-menu under the message. «Меню» lives only on the reply keyboard."""
     profile = await _label(store, "btn_profile")
     directions = await _label(store, "btn_directions")
     help_btn = await _label(store, "btn_help")
@@ -24,7 +23,6 @@ async def member_menu_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
     group = await _label(store, "btn_group")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [inline_button(menu, callback_data="member:menu")],
             [
                 inline_button(profile, callback_data="member:profile"),
                 inline_button(directions, callback_data="member:directions"),
@@ -53,11 +51,22 @@ async def profile_keyboard(
     store: ApplicationStore, share_url: str
 ) -> InlineKeyboardMarkup:
     share = await _label(store, "btn_share_profile")
+    top_workers = await _label(store, "btn_top_workers")
     back = await _label(store, "btn_back")
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [inline_button(share, url=share_url)],
+            [inline_button(top_workers, callback_data="member:top_workers")],
             [inline_button(back, callback_data="member:menu")],
+        ]
+    )
+
+
+async def top_workers_keyboard(store: ApplicationStore) -> InlineKeyboardMarkup:
+    back = await _label(store, "btn_back")
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [inline_button(back, callback_data="member:profile")],
         ]
     )
 

@@ -52,11 +52,18 @@ def remove_reply_keyboard() -> ReplyKeyboardRemove:
     return ReplyKeyboardRemove()
 
 
-def member_bottom_keyboard(menu_label: str | None = None) -> ReplyKeyboardMarkup:
-    """Always-visible bottom «Меню» for accepted members (no apply button)."""
+def member_bottom_keyboard(
+    menu_label: str | None = None,
+    *,
+    include_admin: bool = False,
+) -> ReplyKeyboardMarkup:
+    """Bottom reply keys for members. Admins also get «Админ панель»."""
     label = (menu_label or BTN_MEMBER_MENU).strip() or BTN_MEMBER_MENU
+    rows: list[list[KeyboardButton]] = [[KeyboardButton(text=label[:64])]]
+    if include_admin:
+        rows.append([KeyboardButton(text=BTN_ADMIN_PANEL)])
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=label[:64])]],
+        keyboard=rows,
         resize_keyboard=True,
         is_persistent=True,
         one_time_keyboard=False,
@@ -74,6 +81,12 @@ def admin_menu_keyboard(pending_count: int) -> InlineKeyboardMarkup:
                 )
             ],
             [InlineKeyboardButton(text="📝 Тексты бота", callback_data="admin:texts")],
+            [
+                InlineKeyboardButton(
+                    text="🏆 Топ-воркеры (неделя)",
+                    callback_data="admin:edit:top_workers",
+                )
+            ],
             [InlineKeyboardButton(text="👥 Участники / баланс", callback_data="admin:members")],
             [InlineKeyboardButton(text="📋 Все заявки", callback_data="admin:apps:all")],
         ]

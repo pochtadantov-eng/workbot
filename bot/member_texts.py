@@ -9,6 +9,15 @@ MAIN_MENU = (
     "📢 <b>Канал</b> / 👥 <b>Группа</b> — сообщество команды"
 )
 
+TOP_WORKERS_WEEK = (
+    "🏆 <b>Топ воркеры за неделю</b>\n"
+    "\n"
+    "1. @kopimastera\n"
+    "2. @username\n"
+    "\n"
+    "<i>Список обновляется администрацией.</i>"
+)
+
 PROFILE_TEMPLATE = (
     '<tg-emoji emoji-id="6016963510536250171">👤</tg-emoji> <b>Псевдоним:</b> '
     "<code>{nickname}</code>\n"
@@ -49,6 +58,7 @@ BTN_DIRECTIONS = "📂 Направления"
 BTN_HELP = "📝 Помощь"
 BTN_CHANNEL = "📢 Канал"
 BTN_GROUP = "👥 Группа"
+BTN_TOP_WORKERS = "🏆 Топ-воркеры"
 
 # Inline
 BTN_BACK = "⬅️ Назад"
@@ -75,6 +85,7 @@ MENU_TEXT_KEYS: dict[str, tuple[str, str]] = {
     "profile": ("Профиль участника", PROFILE_TEMPLATE),
     "directions": ("Направления", DIRECTIONS_MENU),
     "help": ("Помощь / контакты", HELP_MENU),
+    "top_workers": ("Топ воркеры за неделю", TOP_WORKERS_WEEK),
 }
 
 # Single-line button labels editable from admin (emoji + text).
@@ -85,6 +96,7 @@ BUTTON_TEXT_KEYS: dict[str, tuple[str, str]] = {
     "btn_help": ("Кнопка: Помощь", BTN_HELP),
     "btn_channel": ("Кнопка: Канал", BTN_CHANNEL),
     "btn_group": ("Кнопка: Группа", BTN_GROUP),
+    "btn_top_workers": ("Кнопка: Топ-воркеры", BTN_TOP_WORKERS),
     "btn_back": ("Кнопка: Назад", BTN_BACK),
     "btn_share_profile": ("Кнопка: Поделиться профилем", BTN_SHARE_PROFILE),
     "btn_open_channel": ("Кнопка: Перейти в канал", BTN_OPEN_CHANNEL),

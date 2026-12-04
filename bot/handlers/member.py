@@ -16,6 +16,7 @@ from bot.member_menu import (
     profile_keyboard,
     profile_stage_messages,
     share_profile_url,
+    top_workers_keyboard,
 )
 from bot.profile_card import (
     download_user_avatar,
@@ -50,12 +51,26 @@ async def show_main_menu(
     store: ApplicationStore,
     *,
     clear_reply_keyboard: bool = False,
+    settings: Settings | None = None,
 ) -> None:
     del clear_reply_keyboard  # kept for call-site compatibility
-    # Persistent bottom «Меню» — accepted members always reopen work menu from here.
+    user = message.from_user
+    include_admin = bool(
+        settings
+        and user
+        and settings.is_admin(user.id, user.username)
+    )
+    tip = (
+        "📌 Внизу: «Меню» и «Админ панель»."
+        if include_admin
+        else "📌 Кнопка «Меню» внизу всегда открывает ворк-меню."
+    )
     await message.answer(
-        "📌 Кнопка «Меню» внизу всегда открывает ворк-меню.",
-        reply_markup=member_bottom_keyboard(await _menu_reply_label(store)),
+        tip,
+        reply_markup=member_bottom_keyboard(
+            await _menu_reply_label(store),
+            include_admin=include_admin,
+        ),
     )
     await answer_stage_messages(
         message,
@@ -243,6 +258,25 @@ async def open_group(
     )
 
 
+@router.callback_query(F.data == "member:top_workers")
+async def open_top_workers(
+    callback: CallbackQuery,
+    store: ApplicationStore,
+    settings: Settings,
+) -> None:
+    if not await _require_member_user(callback.from_user, store, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await callback.answer()
+    if not callback.message:
+        return
+    await answer_stage_messages(
+        callback.message,
+        await store.list_stage_messages("top_workers"),
+        reply_markup=await top_workers_keyboard(store),
+    )
+
+
 @router.callback_query(F.data == "member:menu")
 async def back_to_menu(
     callback: CallbackQuery,
@@ -256,7 +290,7 @@ async def back_to_menu(
     await state.clear()
     await callback.answer()
     if callback.message:
-        await show_main_menu(callback.message, store)
+        await show_main_menu(callback.message, store, settings=settings)
 
 
 @router.message(ButtonText("btn_menu"))
@@ -267,9 +301,9 @@ async def reply_open_menu(
     store: ApplicationStore,
     settings: Settings,
 ) -> None:
-    """Bottom «Меню» reply button — always reopens work menu for members."""
+    """Reply-keyboard «Меню» (four-dot keyboard) — reopens work menu."""
     user = message.from_user
     if not await _require_member_user(user, store, settings):
         return
     await state.clear()
-    await show_main_menu(message, store)
+    await show_main_menu(message, store, settings=settings)

@@ -43,6 +43,7 @@ async def _open_member_work_menu(
     message: Message,
     store: ApplicationStore,
     user,
+    settings: Settings,
 ) -> None:
     app = await store.get_application(user.id)
     nickname = nickname_from_application(
@@ -50,7 +51,7 @@ async def _open_member_work_menu(
         app.username if app else user.username,
     )
     await store.ensure_member(user_id=user.id, nickname=nickname)
-    await show_main_menu(message, store)
+    await show_main_menu(message, store, settings=settings)
 
 
 @router.message(CommandStart())
@@ -64,13 +65,9 @@ async def cmd_start(
     user = message.from_user
 
     # Accepted members ALWAYS get work menu only — never «подать заявку».
-    # (Also covers admins who were accepted as members; use /admin for panel.)
+    # Admins who are members get «Меню» + «Админ панель» on the reply keyboard.
     if user and await store.is_accepted_member(user.id):
-        await _open_member_work_menu(message, store, user)
-        if settings.is_admin(user.id, user.username):
-            await message.answer(
-                "🛠 Админ-панель: /admin",
-            )
+        await _open_member_work_menu(message, store, user, settings)
         return
 
     if user and settings.is_admin(user.id, user.username):
@@ -123,7 +120,7 @@ async def on_apply(
     if user and await store.is_accepted_member(user.id):
         await callback.answer()
         if callback.message:
-            await show_main_menu(callback.message, store)
+            await show_main_menu(callback.message, store, settings=settings)
         return
 
     if user:

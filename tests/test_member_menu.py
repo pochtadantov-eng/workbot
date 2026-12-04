@@ -54,11 +54,11 @@ async def test_member_keyboard_uses_editable_labels(tmp_path: Path) -> None:
     icons = [
         btn.icon_custom_emoji_id for row in keyboard.inline_keyboard for btn in row
     ]
-    assert "📋 Меню" in labels
+    assert "📋 Меню" not in labels  # Menu is reply-keyboard only
     assert "💚 Мой профиль" in labels
     assert "Направления" in labels
     assert "5010356285980280127" in icons
-    assert "member:menu" in callbacks
+    assert "member:menu" not in callbacks
     assert "member:profile" in callbacks
     assert "member:directions" in callbacks
 
@@ -93,9 +93,27 @@ def test_admin_keyboard_is_not_persistent() -> None:
 
 
 def test_member_bottom_menu_keyboard_is_persistent() -> None:
-    from bot.keyboards import BTN_MEMBER_MENU, member_bottom_keyboard
+    from bot.keyboards import BTN_ADMIN_PANEL, BTN_MEMBER_MENU, member_bottom_keyboard
 
     keyboard = member_bottom_keyboard()
     assert keyboard.is_persistent is True
     labels = [btn.text for row in keyboard.keyboard for btn in row]
     assert labels == [BTN_MEMBER_MENU]
+
+    admin_kb = member_bottom_keyboard(include_admin=True)
+    admin_labels = [btn.text for row in admin_kb.keyboard for btn in row]
+    assert admin_labels == [BTN_MEMBER_MENU, BTN_ADMIN_PANEL]
+
+
+@pytest.mark.asyncio
+async def test_profile_keyboard_has_share_and_top_workers(tmp_path: Path) -> None:
+    from bot.member_menu import profile_keyboard
+
+    store = ApplicationStore(tmp_path / "apps.db")
+    await store.connect()
+    keyboard = await profile_keyboard(store, "https://t.me/share/url?url=x")
+    labels = [btn.text for row in keyboard.inline_keyboard for btn in row]
+    callbacks = [btn.callback_data for row in keyboard.inline_keyboard for btn in row]
+    assert "🔗 Поделиться профилем" in labels
+    assert "🏆 Топ-воркеры" in labels
+    assert "member:top_workers" in callbacks
