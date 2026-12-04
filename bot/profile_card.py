@@ -19,12 +19,12 @@ HEADER_CLEAR = (275, 28, 670, 130)
 HEADER_X = 290
 HEADER_Y = 42
 
-# Earnings text only (inside the dark plaque, left of the CULT logo).
-# Keep wipe fully inside the plaque so no edge "sticks out".
-EARN_CLEAR = (334, 176, 662, 248)
-EARN_CLEAR_RADIUS = 0
-EARN_LABEL_POS = (340, 184)
-EARN_VALUE_POS = (340, 210)
+# Full earnings plaque on the template (restored from clean bg, then value redrawn).
+EARN_PANEL = (288, 158, 752, 260)
+# Only the original "$ 0" glyphs (tight), leave label/texture/logo intact.
+EARN_VALUE_CLEAR = (336, 212, 402, 252)
+EARN_VALUE_POS = (340, 214)
+EARN_VALUE_FILL = (16, 15, 21)
 
 
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -140,7 +140,10 @@ def render_profile_card(
     def sy(v: int) -> int:
         return int(round(v * scale_y))
 
-    # Clear text areas FIRST so they never eat into the avatar.
+    # Keep a pristine copy for restoring the earnings plaque chrome.
+    pristine = bg.copy()
+
+    # Clear header FIRST so it never eats into the avatar.
     header_clear = (
         sx(HEADER_CLEAR[0]),
         sy(HEADER_CLEAR[1]),
@@ -150,22 +153,11 @@ def render_profile_card(
     sample = bg.getpixel((sx(290), sy(20)))[:3]
     _cover_box(bg, header_clear, sample)
 
-    # Flat wipe inside the earnings plaque only (no extra rounded shape/edge).
-    earn_clear = (
-        sx(EARN_CLEAR[0]),
-        sy(EARN_CLEAR[1]),
-        sx(EARN_CLEAR[2]),
-        sy(EARN_CLEAR[3]),
-    )
-    earn_sample = bg.getpixel((sx(400), sy(200)))[:3]
-    _cover_box(bg, earn_clear, earn_sample, radius=0)
-
     # Avatar: erase old yellow with the SAME rounded shape, then paste photo.
     left, top, right, bottom = AVATAR_BOX
     box = (sx(left), sy(top), sx(right), sy(bottom))
     size = min(box[2] - box[0], box[3] - box[1])
-    radius = max(10, int(round(AVATAR_RADIUS * min(scale_x, scale_y))))
-    # Sample banner behind the slot so rounded corners blend, not black squares.
+    radius = max(8, int(round(AVATAR_RADIUS * min(scale_x, scale_y))))
     slot_bg = bg.getpixel((sx(30), sy(30)))[:3]
     _cover_box(bg, box, slot_bg, radius=radius)
 
@@ -180,6 +172,22 @@ def render_profile_card(
     ax = box[0] + (box[2] - box[0] - size) // 2
     ay = box[1] + (box[3] - box[1] - size) // 2
     bg.paste(avatar, (ax, ay), avatar)
+
+    # Put the white corner brackets back on top so they don't look "cut".
+    marks_box = (sx(28), sy(28), sx(276), sy(276))
+    marks = pristine.crop(marks_box)
+    # Keep only near-white bracket pixels.
+    marks_rgba = marks.convert("RGBA")
+    pixels = marks_rgba.load()
+    mw, mh = marks_rgba.size
+    for yy in range(mh):
+        for xx in range(mw):
+            r, g, b, a = pixels[xx, yy]
+            if r > 210 and g > 210 and b > 210:
+                pixels[xx, yy] = (r, g, b, 255)
+            else:
+                pixels[xx, yy] = (0, 0, 0, 0)
+    bg.paste(marks_rgba, (marks_box[0], marks_box[1]), marks_rgba)
 
     draw = ImageDraw.Draw(bg)
 
@@ -197,20 +205,42 @@ def render_profile_card(
         font=id_font,
     )
 
-    # Earnings plaque texts
-    label_font = _font(max(14, int(20 * min(scale_x, scale_y))))
-    earn_font = _font(max(28, int(44 * min(scale_x, scale_y))), bold=True)
-    draw.text(
-        (sx(EARN_LABEL_POS[0]), sy(EARN_LABEL_POS[1])),
-        "Всего заработали",
-        fill=(170, 170, 170, 255),
-        font=label_font,
+    # Restore clean earnings plaque from pristine banner, then only replace "$ 0".
+    panel = (
+        sx(EARN_PANEL[0]),
+        sy(EARN_PANEL[1]),
+        sx(EARN_PANEL[2]),
+        sy(EARN_PANEL[3]),
     )
+    clean_plate = pristine.crop(panel)
+    bg.paste(clean_plate, (panel[0], panel[1]))
+
+    value_clear = (
+        sx(EARN_VALUE_CLEAR[0]),
+        sy(EARN_VALUE_CLEAR[1]),
+        sx(EARN_VALUE_CLEAR[2]),
+        sy(EARN_VALUE_CLEAR[3]),
+    )
+    _cover_box(bg, value_clear, EARN_VALUE_FILL, radius=0)
+
+    # Wider wipe if the new amount is longer than "$ 0".
+    earn_font = _font(max(28, int(44 * min(scale_x, scale_y))), bold=True)
     earned_txt = (
         f"$ {member.earned:.0f}"
         if float(member.earned).is_integer()
         else f"$ {member.earned:.1f}"
     )
+    draw = ImageDraw.Draw(bg)
+    text_w = draw.textbbox((0, 0), earned_txt, font=earn_font)[2]
+    need_right = sx(EARN_VALUE_POS[0]) + text_w + sx(8)
+    if need_right > value_clear[2]:
+        _cover_box(
+            bg,
+            (value_clear[0], value_clear[1], need_right, value_clear[3]),
+            EARN_VALUE_FILL,
+            radius=0,
+        )
+        draw = ImageDraw.Draw(bg)
     draw.text(
         (sx(EARN_VALUE_POS[0]), sy(EARN_VALUE_POS[1])),
         earned_txt,
