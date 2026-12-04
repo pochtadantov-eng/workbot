@@ -21,7 +21,7 @@ YELLOW_KILL = (48, 48, 264, 264)
 # Clear original banner header text only past the white corner brackets
 # (brackets ~x=267..281, y~31..55). New stacked text sits just after the avatar.
 HEADER_CLEAR = (286, 28, 680, 145)
-HEADER_X = 270  # column, left-aligned, tight against the avatar frame
+HEADER_X = 318  # column left edge on the marked red guide line
 HEADER_Y = 48
 
 # Tight wipe of original "$ 0" only — never paste/replace the whole plaque.
