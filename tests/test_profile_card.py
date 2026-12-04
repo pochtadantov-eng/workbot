@@ -8,7 +8,7 @@ from bot.member_texts import PROFILE_TEMPLATE
 from bot.profile_card import render_profile_card
 
 
-def test_render_profile_card_contains_id_bytes() -> None:
+def test_render_profile_card_uses_banner_template() -> None:
     member = Member(
         user_id=962065293,
         nickname="Claps555",
@@ -26,9 +26,9 @@ def test_render_profile_card_contains_id_bytes() -> None:
             created_at="02.12.2026 10:00",
         )
     ]
-    png = render_profile_card(member, avatar_bytes=None, topups=topups)
-    assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert len(png) > 1000
+    jpeg = render_profile_card(member, avatar_bytes=None, topups=topups)
+    assert jpeg[:2] == b"\xff\xd8"
+    assert len(jpeg) > 1000
 
 
 def test_profile_text_includes_topups() -> None:

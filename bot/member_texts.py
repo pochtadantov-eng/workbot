@@ -10,11 +10,18 @@ MAIN_MENU = (
 )
 
 PROFILE_TEMPLATE = (
-    "👤 <b>Псевдоним:</b> {nickname}\n"
-    "🌌 <b>ID:</b> {user_id}\n"
-    "📅 <b>Дата входа:</b> {joined_at}\n"
-    "⚗️ <b>Заработано:</b> {earned}$\n"
-    "💸 <b>Процент:</b> {percent}%\n"
+    '<tg-emoji emoji-id="6016963510536250171">👤</tg-emoji> <b>Псевдоним:</b> '
+    "<code>{nickname}</code>\n"
+    "<b>———————————————</b>\n"
+    '<tg-emoji emoji-id="6014919574254788325">🪪</tg-emoji> <b>ID:</b> '
+    "<code>{user_id}</code>\n"
+    '<tg-emoji emoji-id="6017138599173037405">📅</tg-emoji> <b>Дата входа:</b> '
+    "<code>{joined_at}</code>\n"
+    "<b>———————————————</b>\n"
+    '<tg-emoji emoji-id="6014897257604718305">💰</tg-emoji> <b>Заработано:</b> '
+    "<code>{earned}$</code>\n"
+    '<tg-emoji emoji-id="6014913999387239193">💵</tg-emoji> <b>Процент:</b> '
+    "<code>{percent}%</code>\n"
     "💳 <b>Пополнения (ворк):</b>\n"
     "{topups}\n"
     "\n"

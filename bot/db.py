@@ -223,40 +223,50 @@ class ApplicationStore:
                     (key, value, media_type, media_file_id),
                 )
 
-            # Ensure profile template includes topups placeholder.
+            # Normalize profile caption to placeholders (keep media file_id).
             profile_rows = await (
                 await db.execute(
                     """
-                    SELECT id, value FROM bot_stage_messages
+                    SELECT id, value, media_type, media_file_id FROM bot_stage_messages
                     WHERE stage_key = 'profile'
                     ORDER BY position ASC, id ASC
                     """
                 )
             ).fetchall()
             if profile_rows:
-                first_id, first_value = int(profile_rows[0][0]), str(profile_rows[0][1] or "")
-                if "{topups}" not in first_value:
-                    if "{earned}" in first_value and "{ref_link}" in first_value:
-                        patched = first_value.replace(
-                            "{earned}$",
-                            "{earned}$\n💳 <b>Пополнения (ворк):</b>\n{topups}",
-                            1,
-                        )
-                    else:
-                        patched = (
-                            first_value.rstrip()
-                            + "\n💳 <b>Пополнения (ворк):</b>\n{topups}"
-                        )
+                first_id = int(profile_rows[0][0])
+                first_value = str(profile_rows[0][1] or "")
+                media_type = profile_rows[0][2]
+                media_file_id = profile_rows[0][3]
+                needs_reset = (
+                    "{nickname}" not in first_value
+                    or "{user_id}" not in first_value
+                    or "{earned}" not in first_value
+                    or "{topups}" not in first_value
+                    or "{ref_link}" not in first_value
+                )
+                if needs_reset:
+                    from bot.member_texts import PROFILE_TEMPLATE
+
+                    patched = PROFILE_TEMPLATE
                     await db.execute(
-                        "UPDATE bot_stage_messages SET value = ? WHERE id = ?",
-                        (patched, first_id),
+                        """
+                        UPDATE bot_stage_messages
+                        SET value = ?, media_type = ?, media_file_id = ?
+                        WHERE id = ?
+                        """,
+                        (patched, media_type, media_file_id, first_id),
                     )
                     await db.execute(
                         """
-                        INSERT INTO bot_texts (key, value) VALUES ('profile', ?)
-                        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                        INSERT INTO bot_texts (key, value, media_type, media_file_id)
+                        VALUES ('profile', ?, ?, ?)
+                        ON CONFLICT(key) DO UPDATE SET
+                            value = excluded.value,
+                            media_type = excluded.media_type,
+                            media_file_id = excluded.media_file_id
                         """,
-                        (patched,),
+                        (patched, media_type, media_file_id),
                     )
 
             await db.commit()

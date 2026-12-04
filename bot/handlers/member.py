@@ -16,7 +16,11 @@ from bot.member_menu import (
     profile_stage_messages,
     share_profile_url,
 )
-from bot.profile_card import download_user_avatar, render_profile_card
+from bot.profile_card import (
+    download_user_avatar,
+    load_profile_background,
+    render_profile_card,
+)
 
 router = Router(name="member")
 
@@ -120,10 +124,17 @@ async def open_profile(
     topups = await store.list_topups(member.user_id)
 
     avatar = None
+    background = None
     if callback.bot is not None:
         avatar = await download_user_avatar(callback.bot, member.user_id)
-    card_png = render_profile_card(member, avatar_bytes=avatar, topups=topups)
-    photo = BufferedInputFile(card_png, filename=f"profile_{member.user_id}.png")
+        background = await load_profile_background(callback.bot, store)
+    card_bytes = render_profile_card(
+        member,
+        avatar_bytes=avatar,
+        topups=topups,
+        background_bytes=background,
+    )
+    photo = BufferedInputFile(card_bytes, filename=f"profile_{member.user_id}.jpg")
 
     messages = await profile_stage_messages(
         store, member, username, topups=topups
