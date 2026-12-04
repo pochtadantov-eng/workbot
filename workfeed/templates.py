@@ -9,23 +9,16 @@ from datetime import datetime, timezone
 WELCOME = (
     "📢 <b>Отдельный бот ворк-ленты</b>\n"
     "\n"
-    "Это <b>не</b> бот набора. Он постит в <b>другой канал</b> "
-    "<code>{channel}</code> одинаковые посты по шаблону.\n"
+    "Постит в канал <code>{channel}</code> одинаковые посты по шаблону.\n"
+    "Меняются только: юзернейм, направление, сумма, время.\n"
     "\n"
-    "Меняются только:\n"
-    "• юзернейм воркера\n"
-    "• направление\n"
-    "• сумма\n"
-    "• время\n"
+    "Авто: <b>{auto}</b> · интервал <b>{min_m}–{max_m} мин</b>\n"
     "\n"
-    "Авто-постинг: <b>{auto}</b> "
-    "(каждые {min_m}–{max_m} мин).\n"
-    "\n"
-    "🎲 Пост сейчас — сразу в канал\n"
-    "⏸ / ▶️ — пауза или снова авто"
+    "⏱ Интервал — пауза между постами\n"
+    "📊 Лимиты — мин/макс профитов в день на юзернейм\n"
+    "🎲 Пост сейчас · ⏸/▶️ авто"
 )
 
-# Only these fields change between posts.
 POST_TEMPLATE = (
     "💰 <b>ВОРК</b>\n"
     "\n"
@@ -49,35 +42,13 @@ DEFAULT_USERNAMES = (
 )
 
 AMOUNT_CHOICES = (
-    45,
-    60,
-    75,
-    90,
-    110,
-    130,
-    150,
-    180,
-    200,
-    240,
-    280,
-    320,
-    380,
-    420,
-    500,
-    560,
-    640,
-    720,
-    850,
+    45, 60, 75, 90, 110, 130, 150, 180, 200, 240,
+    280, 320, 380, 420, 500, 560, 640, 720, 850,
 )
 
 
 def _split_csv(raw: str) -> tuple[str, ...]:
-    items = []
-    for part in raw.split(","):
-        part = part.strip()
-        if part:
-            items.append(part)
-    return tuple(items)
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
 def load_usernames() -> tuple[str, ...]:
@@ -100,7 +71,7 @@ def load_directions() -> tuple[str, ...]:
 
 
 def _random_time_label(now: datetime | None = None) -> str:
-    now = now or datetime.now(timezone.utc)
+    del now  # reserved for tests / future local TZ
     mode = random.choice(("clock", "ago_min", "ago_hour"))
     if mode == "clock":
         hour = random.randint(9, 23)
@@ -115,15 +86,21 @@ def _random_time_label(now: datetime | None = None) -> str:
 
 def random_work_fields(
     *,
-    usernames: tuple[str, ...] | None = None,
+    usernames: tuple[str, ...] | list[str] | None = None,
     directions: tuple[str, ...] | None = None,
+    username: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, str]:
-    users = usernames or load_usernames()
+    users = list(usernames) if usernames is not None else list(load_usernames())
+    if not users:
+        users = list(DEFAULT_USERNAMES)
     dirs = directions or load_directions()
+    chosen = username or random.choice(users)
+    if not chosen.startswith("@"):
+        chosen = "@" + chosen.lstrip("@")
     amount = random.choice(AMOUNT_CHOICES)
     return {
-        "username": random.choice(users),
+        "username": chosen,
         "direction": random.choice(dirs),
         "amount": str(amount),
         "time": _random_time_label(now),
@@ -132,13 +109,17 @@ def random_work_fields(
 
 def render_random_post(
     *,
-    usernames: tuple[str, ...] | None = None,
+    usernames: tuple[str, ...] | list[str] | None = None,
     directions: tuple[str, ...] | None = None,
+    username: str | None = None,
     now: datetime | None = None,
     template: str | None = None,
 ) -> str:
     fields = random_work_fields(
-        usernames=usernames, directions=directions, now=now
+        usernames=usernames,
+        directions=directions,
+        username=username,
+        now=now,
     )
     tmpl = template or os.getenv("WORKFEED_POST_TEMPLATE", "").strip() or POST_TEMPLATE
     try:

@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# Same owner as the recruit bot by default.
 DEFAULT_ADMIN_IDS = (8557314630,)
 DEFAULT_ADMIN_USERNAMES = ("kopimastera",)
 
@@ -19,8 +19,11 @@ class Settings:
     admin_ids: frozenset[int]
     admin_usernames: frozenset[str]
     auto_post: bool
-    interval_min_sec: int
-    interval_max_sec: int
+    interval_min_minutes: int
+    interval_max_minutes: int
+    daily_min: int
+    daily_max: int
+    store_path: Path
 
     def is_admin(self, user_id: int | None, username: str | None = None) -> bool:
         if user_id is not None and user_id in self.admin_ids:
@@ -34,9 +37,8 @@ def _parse_ids(raw: str) -> frozenset[int]:
     values: set[int] = set()
     for part in raw.split(","):
         part = part.strip()
-        if not part:
-            continue
-        values.add(int(part))
+        if part:
+            values.add(int(part))
     return frozenset(values)
 
 
@@ -56,27 +58,24 @@ def _parse_bool(raw: str, default: bool = True) -> bool:
     return value in {"1", "true", "yes", "on", "y"}
 
 
-def _parse_minutes(raw: str, default: int) -> int:
+def _parse_int(raw: str, default: int) -> int:
     raw = raw.strip()
     if not raw:
         return default
-    return max(1, int(float(raw) * 60))
+    return int(raw)
 
 
 def load_settings() -> Settings:
-    # Dedicated second bot — do NOT fall back to recruit BOT_TOKEN.
     token = os.getenv("WORKFEED_BOT_TOKEN", "").strip()
     if not token:
         raise RuntimeError(
-            "WORKFEED_BOT_TOKEN is required (отдельный бот из @BotFather). "
-            "Не используй токен бота набора — это другой бот для другого канала."
+            "WORKFEED_BOT_TOKEN is required (отдельный бот из @BotFather)."
         )
 
     channel = os.getenv("WORKFEED_CHANNEL_ID", "").strip()
     if not channel:
         raise RuntimeError(
-            "WORKFEED_CHANNEL_ID is required — @channelusername или -100… "
-            "Добавь этого бота админом канала с правом постить."
+            "WORKFEED_CHANNEL_ID is required — @channelusername или -100…"
         )
 
     ids_raw = os.getenv("ADMIN_IDS", "").strip()
@@ -89,11 +88,19 @@ def load_settings() -> Settings:
     )
 
     auto_post = _parse_bool(os.getenv("WORKFEED_AUTO_POST", "1"), default=True)
-    # Default: roughly every 40–90 minutes (looks less robotic).
-    interval_min_sec = _parse_minutes(os.getenv("WORKFEED_INTERVAL_MIN_MINUTES", ""), 40)
-    interval_max_sec = _parse_minutes(os.getenv("WORKFEED_INTERVAL_MAX_MINUTES", ""), 90)
-    if interval_max_sec < interval_min_sec:
-        interval_min_sec, interval_max_sec = interval_max_sec, interval_min_sec
+    interval_min = max(1, _parse_int(os.getenv("WORKFEED_INTERVAL_MIN_MINUTES", ""), 40))
+    interval_max = max(1, _parse_int(os.getenv("WORKFEED_INTERVAL_MAX_MINUTES", ""), 90))
+    if interval_max < interval_min:
+        interval_min, interval_max = interval_max, interval_min
+
+    daily_min = max(0, _parse_int(os.getenv("WORKFEED_DAILY_MIN", ""), 1))
+    daily_max = max(0, _parse_int(os.getenv("WORKFEED_DAILY_MAX", ""), 3))
+    if daily_max < daily_min:
+        daily_min, daily_max = daily_max, daily_min
+
+    store_path = Path(
+        os.getenv("WORKFEED_STORE_PATH", "data/workfeed_settings.json")
+    ).expanduser()
 
     return Settings(
         bot_token=token,
@@ -101,6 +108,9 @@ def load_settings() -> Settings:
         admin_ids=admin_ids,
         admin_usernames=admin_usernames,
         auto_post=auto_post,
-        interval_min_sec=interval_min_sec,
-        interval_max_sec=interval_max_sec,
+        interval_min_minutes=interval_min,
+        interval_max_minutes=interval_max,
+        daily_min=daily_min,
+        daily_max=daily_max,
+        store_path=store_path,
     )

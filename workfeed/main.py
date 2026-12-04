@@ -9,6 +9,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from workfeed.config import load_settings
 from workfeed.handlers import router
 from workfeed.scheduler import AutoPoster
+from workfeed.store import WorkfeedStore
 
 
 async def run() -> None:
@@ -17,24 +18,34 @@ async def run() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     settings = load_settings()
-    poster = AutoPoster(settings=settings)
+    store = WorkfeedStore.load(
+        settings.store_path,
+        interval_min_minutes=settings.interval_min_minutes,
+        interval_max_minutes=settings.interval_max_minutes,
+        default_min=settings.daily_min,
+        default_max=settings.daily_max,
+    )
+    poster = AutoPoster(settings=settings, store=store)
 
     bot = Bot(token=settings.bot_token)
     dispatcher = Dispatcher(storage=MemoryStorage())
     dispatcher["settings"] = settings
+    dispatcher["store"] = store
     dispatcher["poster"] = poster
     dispatcher.include_router(router)
 
     logging.getLogger(__name__).info(
-        "SEPARATE workfeed bot → channel=%s auto=%s interval=%s-%s min admins=%s",
+        "SEPARATE workfeed bot → channel=%s auto=%s interval=%s-%s min "
+        "daily=%s-%s store=%s",
         settings.channel_id,
         settings.auto_post,
-        settings.interval_min_sec // 60,
-        settings.interval_max_sec // 60,
-        sorted(settings.admin_ids),
+        store.interval_min_minutes,
+        store.interval_max_minutes,
+        store.default_limits.min_posts,
+        store.default_limits.max_posts,
+        settings.store_path,
     )
 
-    # Start background auto-poster alongside polling.
     poster.start(bot)
     try:
         await dispatcher.start_polling(bot)

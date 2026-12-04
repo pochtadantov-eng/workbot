@@ -2,18 +2,24 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 from workfeed.config import Settings
 from workfeed.keyboards import (
+    BTN_INTERVAL,
+    BTN_LIMITS,
     BTN_PAUSE,
     BTN_POST_NOW,
     BTN_RESUME,
     BTN_STATUS,
+    BTN_USER_LIMITS,
     admin_reply_keyboard,
 )
 from workfeed.scheduler import AutoPoster
-from workfeed.templates import WELCOME
+from workfeed.states import WorkfeedSettings
+from workfeed.store import WorkfeedStore
+from workfeed.templates import WELCOME, load_usernames
 
 router = Router(name="workfeed")
 
@@ -33,18 +39,33 @@ async def _require_admin(message: Message, settings: Settings) -> bool:
     return False
 
 
+def _parse_two_ints(text: str) -> tuple[int, int] | None:
+    parts = (text or "").replace(",", " ").split()
+    if len(parts) != 2:
+        return None
+    try:
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+
+
 @router.message(CommandStart())
 async def cmd_start(
-    message: Message, settings: Settings, poster: AutoPoster
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
 ) -> None:
+    await state.clear()
     if not await _require_admin(message, settings):
         return
     await message.answer(
         WELCOME.format(
             channel=settings.channel_id,
             auto="включён" if settings.auto_post and not poster.paused else "на паузе",
-            min_m=settings.interval_min_sec // 60,
-            max_m=settings.interval_max_sec // 60,
+            min_m=store.interval_min_minutes,
+            max_m=store.interval_max_minutes,
         ),
         parse_mode="HTML",
         reply_markup=admin_reply_keyboard(paused=poster.paused),
@@ -64,9 +85,8 @@ async def post_now(
         text = await poster.publish_once(message.bot)
     except Exception as exc:  # noqa: BLE001
         await message.answer(
-            "❌ Не удалось отправить в канал.\n"
-            f"<code>{type(exc).__name__}: {exc}</code>\n"
-            "Бот должен быть админом канала с правом постить.",
+            "❌ Не удалось отправить.\n"
+            f"<code>{type(exc).__name__}: {exc}</code>",
             parse_mode="HTML",
             reply_markup=admin_reply_keyboard(paused=poster.paused),
         )
@@ -87,8 +107,7 @@ async def pause_auto(
         return
     poster.paused = True
     await message.answer(
-        "⏸ Авто-постинг на паузе. Канал больше не получает рандом-посты, "
-        "пока не нажмёшь «Авто снова».",
+        "⏸ Авто-постинг на паузе.",
         reply_markup=admin_reply_keyboard(paused=True),
     )
 
@@ -112,19 +131,151 @@ async def resume_auto(
 @router.message(Command("status"))
 @router.message(F.text == BTN_STATUS)
 async def status(
-    message: Message, settings: Settings, poster: AutoPoster
+    message: Message,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
 ) -> None:
     if not await _require_admin(message, settings):
         return
     state = "⏸ пауза" if poster.paused else "▶️ активен"
+    body = store.status_text(load_usernames())
     await message.answer(
-        "ℹ️ <b>Отдельный ворк-бот</b>\n"
-        f"Канал: <code>{settings.channel_id}</code>\n"
-        f"Авто: {state}\n"
-        f"Интервал: {settings.interval_min_sec // 60}–"
-        f"{settings.interval_max_sec // 60} мин\n"
-        "\n"
-        "В посте меняются только: юзернейм, направление, сумма, время.",
+        f"ℹ️ <b>Ворк-бот</b> · авто: {state}\n"
+        f"Канал: <code>{settings.channel_id}</code>\n\n"
+        f"{body}",
         parse_mode="HTML",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("interval"))
+@router.message(F.text == BTN_INTERVAL)
+async def ask_interval(
+    message: Message, state: FSMContext, settings: Settings, store: WorkfeedStore
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_interval)
+    await message.answer(
+        "⏱ Сейчас интервал "
+        f"<b>{store.interval_min_minutes}–{store.interval_max_minutes}</b> мин.\n"
+        "\n"
+        "Пришли два числа — мин и макс минут между постами.\n"
+        "Пример: <code>30 60</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_interval)
+async def set_interval(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    parsed = _parse_two_ints(message.text or "")
+    if parsed is None:
+        await message.answer("Нужно два числа, например: <code>40 90</code>", parse_mode="HTML")
+        return
+    lo, hi = parsed
+    store.set_interval(lo, hi)
+    await state.clear()
+    await message.answer(
+        f"✅ Интервал обновлён: {store.interval_min_minutes}–"
+        f"{store.interval_max_minutes} мин между постами.",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("limits"))
+@router.message(F.text == BTN_LIMITS)
+async def ask_default_limits(
+    message: Message, state: FSMContext, settings: Settings, store: WorkfeedStore
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_default_limits)
+    await message.answer(
+        "📊 Лимиты по умолчанию на юзернейм за день: "
+        f"<b>{store.default_limits.min_posts}–{store.default_limits.max_posts}</b>.\n"
+        "\n"
+        "Пришли мин и макс профитов в день.\n"
+        "Пример: <code>1 3</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_default_limits)
+async def set_default_limits(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    parsed = _parse_two_ints(message.text or "")
+    if parsed is None:
+        await message.answer("Нужно два числа, например: <code>1 3</code>", parse_mode="HTML")
+        return
+    lo, hi = parsed
+    store.set_default_limits(lo, hi)
+    await state.clear()
+    await message.answer(
+        f"✅ Лимиты по умолчанию: {store.default_limits.min_posts}–"
+        f"{store.default_limits.max_posts} профитов/день на человека.",
+        reply_markup=admin_reply_keyboard(paused=poster.paused),
+    )
+
+
+@router.message(Command("userlimit"))
+@router.message(F.text == BTN_USER_LIMITS)
+async def ask_user_limits(
+    message: Message, state: FSMContext, settings: Settings
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    await state.set_state(WorkfeedSettings.waiting_user_limits)
+    await message.answer(
+        "👤 Лимит для конкретного юзернейма.\n"
+        "Формат: <code>@username мин макс</code>\n"
+        "Пример: <code>@Taynodaro 1 4</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(WorkfeedSettings.waiting_user_limits)
+async def set_user_limits(
+    message: Message,
+    state: FSMContext,
+    settings: Settings,
+    poster: AutoPoster,
+    store: WorkfeedStore,
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    parts = (message.text or "").replace(",", " ").split()
+    if len(parts) != 3:
+        await message.answer(
+            "Нужно: <code>@username мин макс</code>", parse_mode="HTML"
+        )
+        return
+    username, a, b = parts
+    try:
+        lo, hi = int(a), int(b)
+    except ValueError:
+        await message.answer("Мин и макс должны быть числами.")
+        return
+    store.set_user_limits(username, lo, hi)
+    lim = store.limits_for(username)
+    await state.clear()
+    await message.answer(
+        f"✅ {username if username.startswith('@') else '@'+username}: "
+        f"{lim.min_posts}–{lim.max_posts} профитов/день.",
         reply_markup=admin_reply_keyboard(paused=poster.paused),
     )
