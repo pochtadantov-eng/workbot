@@ -9,11 +9,18 @@ from workfeed.config import Settings
 from workfeed.keyboards import (
     BTN_CANCEL,
     BTN_NEW_POST,
+    BTN_RANDOM_POST,
     admin_reply_keyboard,
     preview_keyboard,
 )
 from workfeed.states import WorkPost
-from workfeed.templates import POST_HINT, PREVIEW_PREFIX, WELCOME, format_work_post
+from workfeed.templates import (
+    POST_HINT,
+    PREVIEW_PREFIX,
+    WELCOME,
+    format_work_post,
+    render_random_post,
+)
 
 router = Router(name="workfeed")
 
@@ -29,6 +36,24 @@ async def _require_admin(message: Message, settings: Settings) -> bool:
         return True
     await message.answer("Нет доступа. Этот бот только для админов GREEN PROJECT.")
     return False
+
+
+async def _store_text_draft(state: FSMContext, text: str, *, random_mode: bool) -> None:
+    await state.update_data(
+        kind="text",
+        file_id=None,
+        text=text,
+        random_mode=random_mode,
+    )
+    await state.set_state(WorkPost.confirming)
+
+
+async def _send_text_preview(message: Message, text: str, *, random_mode: bool) -> None:
+    await message.answer(
+        PREVIEW_PREFIX + text,
+        parse_mode="HTML",
+        reply_markup=preview_keyboard(allow_reroll=random_mode),
+    )
 
 
 @router.message(CommandStart())
@@ -54,9 +79,21 @@ async def cmd_cancel(
         return
     await state.clear()
     await message.answer(
-        "Отменено. Жми «Сделать пост», когда будет готов ворк.",
+        "Отменено. Жми «🎲 Рандом пост», когда нужно в канал.",
         reply_markup=admin_reply_keyboard(),
     )
+
+
+@router.message(Command("random"))
+@router.message(F.text == BTN_RANDOM_POST)
+async def random_post(
+    message: Message, state: FSMContext, settings: Settings
+) -> None:
+    if not await _require_admin(message, settings):
+        return
+    text = render_random_post()
+    await _store_text_draft(state, text, random_mode=True)
+    await _send_text_preview(message, text, random_mode=True)
 
 
 @router.message(Command("post"))
@@ -82,13 +119,14 @@ async def draft_photo(
         kind="photo",
         file_id=photo.file_id,
         text=caption,
+        random_mode=False,
     )
     await state.set_state(WorkPost.confirming)
     await message.answer_photo(
         photo.file_id,
         caption=PREVIEW_PREFIX + caption,
         parse_mode="HTML",
-        reply_markup=preview_keyboard(),
+        reply_markup=preview_keyboard(allow_reroll=False),
     )
 
 
@@ -104,13 +142,14 @@ async def draft_video(
         kind="video",
         file_id=message.video.file_id,
         text=caption,
+        random_mode=False,
     )
     await state.set_state(WorkPost.confirming)
     await message.answer_video(
         message.video.file_id,
         caption=PREVIEW_PREFIX + caption,
         parse_mode="HTML",
-        reply_markup=preview_keyboard(),
+        reply_markup=preview_keyboard(allow_reroll=False),
     )
 
 
@@ -121,13 +160,26 @@ async def draft_text(
     if not await _require_admin(message, settings):
         return
     text = format_work_post(message.text or "")
-    await state.update_data(kind="text", file_id=None, text=text)
-    await state.set_state(WorkPost.confirming)
-    await message.answer(
-        PREVIEW_PREFIX + text,
-        parse_mode="HTML",
-        reply_markup=preview_keyboard(),
-    )
+    await _store_text_draft(state, text, random_mode=False)
+    await _send_text_preview(message, text, random_mode=False)
+
+
+@router.callback_query(F.data == "wf:reroll")
+async def reroll_post(
+    callback: CallbackQuery, state: FSMContext, settings: Settings
+) -> None:
+    if not _is_admin(callback.from_user, settings):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    text = render_random_post()
+    await _store_text_draft(state, text, random_mode=True)
+    await callback.answer("Новый рандом")
+    if callback.message:
+        await callback.message.answer(
+            PREVIEW_PREFIX + text,
+            parse_mode="HTML",
+            reply_markup=preview_keyboard(allow_reroll=True),
+        )
 
 
 @router.callback_query(F.data == "wf:redo")
@@ -154,7 +206,7 @@ async def cancel_post(
     await callback.answer("Отменено")
     if callback.message:
         await callback.message.answer(
-            "Ок. Жми «Сделать пост», когда будет готов ворк.",
+            "Ок. Жми «🎲 Рандом пост», когда нужно.",
             reply_markup=admin_reply_keyboard(),
         )
 
