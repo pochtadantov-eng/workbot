@@ -6,3 +6,6 @@ __pycache__/
 *.pyo
 *.egg-info/
 .DS_Store
+state.json
+bear.jpg
+bear.png
