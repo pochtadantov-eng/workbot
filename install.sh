@@ -16,7 +16,8 @@ need_root() {
 }
 
 ask() {
-  local var="$1" prompt="$2" value=""
+  local var="$1" prompt="$2" value="${!1:-}"
+  value="${value// /}"
   while [[ -z "$value" ]]; do
     read -rp "$prompt: " value < /dev/tty || true
     value="${value// /}"
