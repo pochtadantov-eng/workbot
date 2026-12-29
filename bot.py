@@ -20,6 +20,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandObject
 from aiogram.types import FSInputFile, Message
+from aiogram.utils.text_decorations import html_decoration
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -52,6 +53,7 @@ DEFAULTS = {
     "running": True,
     "chance": 0.007,
     "caption": DEFAULT_CAPTION,
+    "comment": "",
     "cooldown": 30,
     "photo_file_id": None,
 }
@@ -103,20 +105,30 @@ def is_owner(m: Message) -> bool:
     return bool(m.from_user and m.from_user.id == OWNER_ID)
 
 
-def format_caption(user) -> str:
-    return state["caption"].format(
+def render_template(template: str, user) -> str:
+    return template.format(
         user=mention(user),
         chance=f"{state['chance'] * 100:.2f}",
     )
 
 
+def message_to_html(msg: Message) -> Optional[str]:
+    """Convert a user's message (text or caption + entities, incl. premium
+    emojis) into an HTML string the bot can resend verbatim."""
+    text = msg.text or msg.caption
+    if text is None:
+        return None
+    entities = msg.entities or msg.caption_entities or []
+    return html_decoration.unparse(text, entities)
+
+
 async def send_prize(chat_id: int, user) -> None:
-    caption = format_caption(user)
+    caption = render_template(state["caption"], user)
     photo_id = state["photo_file_id"]
+    sent: Optional[Message] = None
     if photo_id:
-        await bot.send_photo(chat_id, photo=photo_id, caption=caption)
-        return
-    if Path(DEFAULT_PHOTO_PATH).exists():
+        sent = await bot.send_photo(chat_id, photo=photo_id, caption=caption)
+    elif Path(DEFAULT_PHOTO_PATH).exists():
         sent = await bot.send_photo(
             chat_id,
             photo=FSInputFile(DEFAULT_PHOTO_PATH),
@@ -124,8 +136,19 @@ async def send_prize(chat_id: int, user) -> None:
         )
         if sent.photo:
             state["photo_file_id"] = sent.photo[-1].file_id
-        return
-    await bot.send_message(chat_id, caption)
+    else:
+        sent = await bot.send_message(chat_id, caption)
+
+    comment = state["comment"]
+    if comment:
+        try:
+            await bot.send_message(
+                chat_id,
+                render_template(comment, user),
+                reply_to_message_id=sent.message_id if sent else None,
+            )
+        except Exception as e:
+            log.warning("failed to send comment: %s", e)
 
 
 # ---------- public command (in the chat) ----------
@@ -152,14 +175,21 @@ async def cmd_help(m: Message) -> None:
         "/pause — поставить раздачи на паузу\n"
         "/resume — возобновить раздачи\n"
         "/setchance <code>0.007</code> — задать шанс (0.007 = 0.7%)\n"
-        "/setcooldown <code>30</code> — секунд между выигрышами у одного юзера\n"
-        "/settext <code>текст</code> — сменить подпись под фото\n"
-        "   плейсхолдеры: <code>{user}</code>, <code>{chance}</code>\n"
-        "   поддерживается HTML и премиум-эмодзи:\n"
-        "   <code>&lt;tg-emoji emoji-id=\"5368324170671202286\"&gt;🧸&lt;/tg-emoji&gt;</code>\n"
-        "/showtext — показать текущую подпись\n"
-        "/setphoto — ответь этой командой на фото, чтобы оно стало призом\n"
-        "/resetphoto — вернуться к фото по умолчанию\n"
+        "/setcooldown <code>30</code> — секунд между выигрышами у одного юзера\n\n"
+        "<b>Подпись под фото мишки:</b>\n"
+        "/settext <code>текст</code> — задать подпись (HTML)\n"
+        "/settext <i>реплаем</i> на сообщение — взять его текст и премиум-эмодзи\n"
+        "/showtext — показать и предпросмотреть подпись\n\n"
+        "<b>Комментарий под фото (отдельное сообщение-реплай):</b>\n"
+        "/setcomment <code>текст</code> или реплаем на сообщение\n"
+        "/showcomment — показать и предпросмотреть\n"
+        "/clearcomment — убрать комментарий\n\n"
+        "Плейсхолдеры в обоих: <code>{user}</code>, <code>{chance}</code>\n\n"
+        "<b>Фото:</b>\n"
+        "/setphoto — ответь этой командой на фото\n"
+        "/resetphoto — вернуться к фото по умолчанию\n\n"
+        "<b>Прочее:</b>\n"
+        "/raw_emoji_id — ответь на сообщение с премиум-эмодзи, получить ID\n"
         "/testwin — симулировать выигрыш (тебя самого)\n\n"
         "ID твоего чата: <code>{chat}</code>".format(chat=TARGET_CHAT_ID)
     )
@@ -229,29 +259,38 @@ async def cmd_setcooldown(m: Message, command: CommandObject) -> None:
     await m.answer(f"⏱ Кулдаун: <b>{value}</b> сек")
 
 
+async def _apply_template(
+    m: Message, command: CommandObject, key: str, label: str
+) -> None:
+    """Shared /settext and /setcomment logic."""
+    text: Optional[str]
+    if m.reply_to_message and (m.reply_to_message.text or m.reply_to_message.caption):
+        text = message_to_html(m.reply_to_message)
+    else:
+        text = command.args
+    if not text:
+        await m.answer(
+            f"Пришли текст после команды, либо сделай реплай командой "
+            f"<code>/{command.command}</code> на сообщение (можно с "
+            "премиум-эмодзи — бот сохранит их как есть).\n\n"
+            "Плейсхолдеры: <code>{user}</code>, <code>{chance}</code>"
+        )
+        return
+    try:
+        preview = text.format(user=mention(m.from_user), chance="0.70")
+    except (KeyError, IndexError) as e:
+        await m.answer(f"Ошибка в шаблоне: неизвестный плейсхолдер {e}")
+        return
+    state[key] = text
+    await m.answer(f"✅ {label} обновлён. Превью:")
+    await m.answer(preview)
+
+
 @dp.message(Command("settext"), F.chat.type == "private")
 async def cmd_settext(m: Message, command: CommandObject) -> None:
     if not is_owner(m):
         return
-    text = command.args
-    if not text:
-        await m.answer(
-            "Отправь текст после команды. Пример:\n"
-            "<code>/settext 🎉 {user} получил мишку! Шанс: {chance}%</code>\n\n"
-            "Премиум-эмодзи вставляй как:\n"
-            "<code>&lt;tg-emoji emoji-id=\"ID\"&gt;🧸&lt;/tg-emoji&gt;</code>\n"
-            "ID премиум-эмодзи узнаёшь, переслав сообщение с ним в @ShowJsonBot "
-            "или через /raw_emoji_id (ответь им на сообщение с премиум-эмодзи)."
-        )
-        return
-    try:
-        test = text.format(user="@test", chance="0.7")
-    except (KeyError, IndexError) as e:
-        await m.answer(f"Ошибка в шаблоне: неизвестный плейсхолдер {e}")
-        return
-    state["caption"] = text
-    await m.answer("✅ Подпись обновлена. Вот как она будет выглядеть:")
-    await m.answer(test)
+    await _apply_template(m, command, "caption", "Подпись")
 
 
 @dp.message(Command("showtext"), F.chat.type == "private")
@@ -259,11 +298,42 @@ async def cmd_showtext(m: Message) -> None:
     if not is_owner(m):
         return
     await m.answer(
-        "Текущий шаблон (сырой):\n"
+        "Текущая подпись (сырой HTML):\n"
         f"<pre>{state['caption'].replace('<', '&lt;').replace('>', '&gt;')}</pre>"
     )
     await m.answer("Превью:")
-    await m.answer(format_caption(m.from_user))
+    await m.answer(render_template(state["caption"], m.from_user))
+
+
+@dp.message(Command("setcomment"), F.chat.type == "private")
+async def cmd_setcomment(m: Message, command: CommandObject) -> None:
+    if not is_owner(m):
+        return
+    await _apply_template(m, command, "comment", "Комментарий")
+
+
+@dp.message(Command("showcomment"), F.chat.type == "private")
+async def cmd_showcomment(m: Message) -> None:
+    if not is_owner(m):
+        return
+    current = state["comment"]
+    if not current:
+        await m.answer("Комментарий не задан (ничего не отправляется).")
+        return
+    await m.answer(
+        "Текущий комментарий (сырой HTML):\n"
+        f"<pre>{current.replace('<', '&lt;').replace('>', '&gt;')}</pre>"
+    )
+    await m.answer("Превью:")
+    await m.answer(render_template(current, m.from_user))
+
+
+@dp.message(Command("clearcomment"), F.chat.type == "private")
+async def cmd_clearcomment(m: Message) -> None:
+    if not is_owner(m):
+        return
+    state["comment"] = ""
+    await m.answer("✅ Комментарий убран.")
 
 
 @dp.message(Command("setphoto"), F.chat.type == "private")
