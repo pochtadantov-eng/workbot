@@ -320,15 +320,13 @@ async def cmd_testwin(m: Message) -> None:
 
 # ---------- the giveaway itself ----------
 
-@dp.message(
-    F.chat.id == TARGET_CHAT_ID
-    & (F.text | F.sticker | F.photo | F.animation | F.voice | F.video | F.document)
-    & ~F.from_user.is_bot
-)
+@dp.message()
 async def on_chat_message(m: Message) -> None:
+    if m.chat.id != TARGET_CHAT_ID:
+        return
     if not state["running"]:
         return
-    if not m.from_user:
+    if not m.from_user or m.from_user.is_bot:
         return
     if random.random() >= state["chance"]:
         return
